@@ -22,6 +22,8 @@ from .diagnostics import reference_profile, support, sensitivity, drift_report
 from .evaluation import conditional_metrics, decision_diagnostics, date_scores, probability_support
 from .stacking import fit_baselines, baseline_predictions, calibration_parts, fit_calibration_policy, fit_short_expert
 from .context import split_context, context_complete
+from .world_state import drift_reference as world_drift_reference
+from .world_state_v3 import contract as world_v3_contract, profile as world_v3_profile, schema_version
 from .observations import validate_bars
 from .unified import fit_unified, forecast as unified_forecast, score as unified_score, fit_atoms
 from .online import candidates as online_candidates, choose as choose_online, extract as extract_online, forecast_replay
@@ -141,6 +143,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "unified":unified,"replay_start":cal_start.date().isoformat(),"online_policy":online_policy,
             "financial_features":bool(events is not None and not events.empty and events.kind.isin(["revenue","net_income"]).any()),
             "profile":reference_profile(train,cols),
+             "world_state_profile":world_drift_reference(train),
+             "world_state_v3_profile":world_v3_profile(train),
+             "world_state_contract":world_v3_contract(),
             "event_features":bool(events is not None and not events.empty),
             "training_universe":sorted(train.symbol.unique()),
             "data_universe":sorted(targets.symbol.unique()),
@@ -180,6 +185,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     bundle["model_id"]=hashlib.sha256(json.dumps({
         "version":VERSION,"horizon":horizon,"prices":bundle["prices_sha256"],
         "events":bundle["events_sha256"],"recipes":recipes,"features":cols,
+        "world_state_contract":bundle["world_state_contract"]["sha256"],
         "holdout_start":bundle["holdout_start"],"holdout_end":bundle["holdout_end"],
         "numpy":np.__version__,"sklearn":sklearn.__version__,
         "pandas":pd.__version__},sort_keys=True).encode()).hexdigest()[:24]
@@ -275,6 +281,15 @@ def forecast_panel(bundle,data):
     recent_dates=dates_of(data)[-20:]
     recent=data.loc[data.date.isin(recent_dates)].dropna(subset=["ret60","vol20"])
     drift=drift_report(bundle["profile"],recent)
+    world_report=None
+    if "world_state_profile" in bundle:
+        from .world_state import contract, drift as world_drift, STATES
+        world_report={"contract":contract(),"drift":world_drift(bundle["world_state_profile"],recent),
+                      "states":list(STATES),"probability_semantics":"descriptive_unvalidated"}
+    if "world_state_v3_profile" in bundle:
+        from .world_state_v3 import drift as world_v3_drift
+        world_report["contract"]=bundle["world_state_contract"]
+        world_report["distribution_drift"]=world_v3_drift(bundle["world_state_v3_profile"],recent)
     changed_universe=set(latest.symbol)!=set(bundle.get("data_universe",latest.symbol))
     out=[]
     baseline_live=baseline_predictions(bundle["baseline_state"],latest)
@@ -316,6 +331,7 @@ def forecast_panel(bundle,data):
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
+            **({"world_state":world_report} if world_report is not None else {}),
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
 def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
@@ -324,7 +340,10 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
         targets,context=split_context(prices)
         if sorted(context.symbol.unique())!=bundle.get("context_universe",[]):
             raise ValueError("Context universe differs from registered model")
-        data,cols=panel(prices,events,bundle["horizon"])
+        version=schema_version(bundle["features"])
+        if version==3 and bundle.get("world_state_contract",{}).get("sha256")!=world_v3_contract()["sha256"]:
+            raise ValueError("World-state contract mismatch; retain original model environment")
+        data,cols=panel(prices,events,bundle["horizon"],world_version=version)
         if bundle["version"]!=VERSION:
             raise ValueError("Registered model uses a different engine version; retain its original environment")
         if cols!=bundle["features"]:
