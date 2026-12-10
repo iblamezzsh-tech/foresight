@@ -66,7 +66,7 @@ def attach(report):
         if row["reasoning"]["missing_experts"]:tasks.append({"priority":1,"action":"inspect_missing_expert_inputs","experts":row["reasoning"]["missing_experts"]})
         if row["reasoning"]["expert_spread"]>.2:tasks.append({"priority":2,"action":"compare_matched_expert_errors"})
         if row["reasoning"]["experience_policy"]!="shadow_validation_passed":tasks.append({"priority":3,"action":"collect_and_settle_more_prospective_cohorts"})
-        if any(s.get("status")!="adjusted_association_only" for s in studies.get("studies",{}).values()):
+        if any(s.get("status")!="adjusted_association_only" or s.get("negative_control",{}).get("warning") for s in studies.get("studies",{}).values()):
             tasks.append({"priority":4,"action":"inspect_scenario_overlap_and_controls"})
         row["reasoning"]["research_priorities"]=tasks
     return report

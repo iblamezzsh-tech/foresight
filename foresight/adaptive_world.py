@@ -14,7 +14,7 @@ from threadpoolctl import threadpool_limits
 import warnings
 
 SEED=42
-MODES=("reference","reservoir_ridge","reservoir_neural","episodic_memory")
+MODES=("reference","reservoir_ridge","reservoir_neural","episodic_memory","trained_recurrent")
 WINDOWS=(None,252)
 HIDDEN=24
 LAGS=(10,5,3,2,1,0)
@@ -50,10 +50,13 @@ def _fit(frame,cols,outputs,mode,window):
     x=np.clip(xs.transform(frame[cols].to_numpy(float)),-12,12)
     y=ys.transform(frame[list(outputs)].to_numpy(float))
     enc=_encoder(list(cols))
-    z=x if mode=="reference" else _representation(x,enc)
+    z=x if mode in ("reference","trained_recurrent") else _representation(x,enc)
     with threadpool_limits(limits=1),warnings.catch_warnings():
         warnings.simplefilter("ignore",ConvergenceWarning)
-        if mode=="reservoir_ridge":
+        if mode=="trained_recurrent":
+            from .recurrent import RecurrentTransition
+            model=RecurrentTransition(enc["index"]).fit(z,y)
+        elif mode=="reservoir_ridge":
             model=Ridge(alpha=25.).fit(z,y,sample_weight=_date_weights(frame))
         elif mode=="episodic_memory":
             # Deterministic thinning across the full retained history.
@@ -69,7 +72,7 @@ def _fit(frame,cols,outputs,mode,window):
 
 def _predict(state,frame):
     x=np.clip(state["x_scaler"].transform(frame[state["cols"]].to_numpy(float)),-12,12)
-    z=x if state["mode"]=="reference" else _representation(x,state["encoder"])
+    z=x if state["mode"] in ("reference","trained_recurrent") else _representation(x,state["encoder"])
     with threadpool_limits(limits=1):
         return state["y_scaler"].inverse_transform(state["model"].predict(z))
 

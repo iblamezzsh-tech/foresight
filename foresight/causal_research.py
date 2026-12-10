@@ -123,7 +123,9 @@ def study(panel,origin,horizon):
         entry["unadjusted_row_contrast"]=naive
         day=pd.Series(pseudo,index=retained.date).groupby(level=0).mean().to_numpy()
         interval=_interval(day,horizon)
+        warning=entry.get("negative_control",{}).get("warning",False)
         entry.update(status="adjusted_association_only",estimate=float(day.mean()),interval97_5=interval,
+                     interpretation="negative_control_warning_do_not_use_as_causal_evidence" if warning else "observational_not_identified",
                      outcome="probability_of_positive_future_return",
                      retained_dates=len(day),uncertainty="date_block_bootstrap_fixed_nuisance_models",
                      interval_excludes_zero=bool(interval and (interval[0]>0 or interval[1]<0)),
