@@ -1,0 +1,49 @@
+name: Foresight prospective research cycle
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: foresight-research-state
+  cancel-in-progress: false
+jobs:
+  cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: current
+      - uses: actions/checkout@v4
+        with:
+          ref: '50ad4845aaea747f35eb23582b6e21d3d48d8d75'
+          path: frozen
+      - uses: actions/checkout@v4
+        with:
+          ref: research-state
+          path: state
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: current/requirements-research-v09.txt
+      - run: python -m pip install -r current/requirements-research-v09.txt
+      - name: Collect and settle exactly one cohort
+        run: |
+          set -euo pipefail
+          cp current/foresight/prospective.py frozen/foresight/prospective_challenger.py
+          cp current/scripts/research_cycle.py frozen/research_cycle.py
+          sed -i 's/from prospective_challenger import/from foresight.prospective_challenger import/' frozen/research_cycle.py
+          cd frozen
+          python research_cycle.py ../state
+      - name: Persist research history without rewriting commits
+        working-directory: state
+        run: |
+          set -euo pipefail
+          git config user.name "foresight-research[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add experience.db
+          if test -d forecasts; then git add forecasts; fi
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Append prospective research cohort and matured outcomes"
+          git push origin HEAD:research-state

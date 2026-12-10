@@ -1,0 +1,37 @@
+name: Preserve original prospective research
+on:
+  push:
+    paths:
+      - '.github/workflows/preserve-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: foresight-research-state
+  cancel-in-progress: false
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Preserve the original artifact without recomputing predictions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin refs/heads/research-state >/dev/null; then
+            echo 'Research state already exists; refusing to overwrite'
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/genesis"
+          gh run download 48491110803 --name foresight-v09-research --dir "$RUNNER_TEMP/genesis"
+          python scripts/verify_genesis.py "$RUNNER_TEMP/genesis"
+          git switch --orphan research-state
+          cp -a "$RUNNER_TEMP/genesis/." .
+          git config user.name "foresight-research[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Preserve original 2026-12-09 prospective research artifact"
+          git push origin HEAD:refs/heads/research-state
