@@ -1,16 +1,16 @@
-name: Foresight historical benchmark v0.7.1 exploratory
+name: Foresight historical benchmark v0.8 matched ablation
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'scripts/benchmark_v071.py'
+      - 'scripts/benchmark_v08.py'
       - '.github/workflows/benchmark.yml'
 permissions:
   contents: read
 jobs:
   benchmark:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     env:
       PYTHONPATH: .
     steps:
@@ -20,4 +20,4 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - run: python scripts/benchmark_v071.py
+      - run: python scripts/benchmark_v08.py

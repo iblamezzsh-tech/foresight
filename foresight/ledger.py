@@ -54,25 +54,35 @@ def record(path,report,bundle):
         raise ValueError("Forecast recording closes at next session open")
     db=connect(path)
     inserted=0
+    baseline_inserted=0
     try:
         with db:
             for f in report["forecasts"]:
                 target=target_session(f["as_of"],bundle["horizon"]).date().isoformat()
                 if target!=f["target_session"] or f["as_of"]!=latest:
                     raise ValueError("Invalid forecast horizon or origin")
-                key=(bundle["model_id"],f["symbol"],latest,bundle["horizon"])
-                previous=db.execute("SELECT p,reference_close,target,status FROM forecasts WHERE model_id=? AND symbol=? AND origin=? AND horizon=?",key).fetchone()
-                current=(f["p_up"],f["reference_close"],target,f["status"])
-                if previous is not None:
-                    if previous!=current:
-                        raise ValueError("Attempted revision of immutable forecast")
-                    continue
-                db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)",
-                    (key[0],key[1],key[2],target,key[3],now,current[0],current[1],current[3]))
-                inserted+=1
+                entries=[(bundle["model_id"],f["p_up"],f["status"],False)]
+                for name,p in f.get("baseline_probabilities",{}).items():
+                    if name not in ("neutral","historical","ticker_prior","momentum","trailing_frequency"):
+                        raise ValueError("Unknown baseline")
+                    entries.append((bundle["model_id"]+":baseline:"+name,p,"baseline",True))
+                for mid,p,status,is_base in entries:
+                    key=(mid,f["symbol"],latest,bundle["horizon"])
+                    current=(p,f["reference_close"],target,status)
+                    if not np.isfinite(p) or not 0<=p<=1:
+                        raise ValueError("Invalid forecast probability")
+                    previous=db.execute("SELECT p,reference_close,target,status FROM forecasts WHERE model_id=? AND symbol=? AND origin=? AND horizon=?",key).fetchone()
+                    if previous is not None:
+                        if previous!=current:
+                            raise ValueError("Attempted revision of immutable forecast")
+                        continue
+                    db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)",
+                        (key[0],key[1],key[2],target,key[3],now,current[0],current[1],current[3]))
+                    if is_base: baseline_inserted+=1
+                    else: inserted+=1
     finally:
         db.close()
-    return {"inserted":inserted,"origin":latest}
+    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"origin":latest}
 
 def settle(path,prices):
     validate_sessions(prices)
@@ -218,3 +228,17 @@ def monitor(path,model_id,window=60):
     return {"dates":len(dates),"previous":a,"recent":b,"unsettled_matured":pending,
             "status":"review_required" if pending or b["brier"]>a["brier"]+.03 or abs(b["mean_probability"]-b["positive_frequency"])>.1 else "no_threshold_alert",
             "warning":"Heuristic monitoring, not proof of concept drift; no automatic promotion."}
+
+def review_baselines(path,bundle,start,end):
+    """Evaluate immutable, contemporaneous baseline predictions, not hindsight priors."""
+    if bundle["synthetic"]:
+        raise ValueError("Synthetic model has no prospective evidence")
+    if pd.Timestamp(start).date().isoformat()<=bundle["holdout_end"]:
+        raise ValueError("Prospective window must follow historical evaluation")
+    names=("neutral","historical","ticker_prior","momentum","trailing_frequency")
+    result={n:compare(path,bundle["model_id"]+":baseline:"+n,bundle["model_id"],
+                      start,end,bundle["data_universe"]) for n in names}
+    # Individual intervals are exploratory; report no automatic approval.
+    return {"model_id":bundle["model_id"],"comparisons":result,
+            "all_individual_gates_passed":all(r["passed"] for r in result.values()),
+            "status":"research_only","warning":"No automatic approval; multiple comparisons and future drift remain."}

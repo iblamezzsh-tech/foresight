@@ -55,7 +55,9 @@ def read_events(paths):
     df["symbol"] = df.symbol.str.upper()
     df["available_on"] = pd.to_datetime(df.available_on, format="%Y-%m-%d", errors="raise")
     df["value"] = pd.to_numeric(df.value, errors="raise")
-    if not np.isfinite(df.value).all() or not set(df.kind).issubset(KINDS):
+    from .economic import MACRO_KINDS
+    from .fundamental import FUND_KINDS
+    if not np.isfinite(df.value).all() or not set(df.kind).issubset(KINDS | set(MACRO_KINDS) | set(FUND_KINDS)):
         raise ValueError("Invalid event value or kind")
     if (df.loc[df.kind == "news_sentiment", "value"].abs() > 1).any():
         raise ValueError("News sentiment outside [-1,1]")

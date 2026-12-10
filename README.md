@@ -45,3 +45,5 @@ V0.5 adds development-only baseline-aware stacking, chronological calibration se
 V0.6 defaults to three trading sessions. Optional context ETFs can be collected with market --context-symbols QQQ SPY TLT HYG SMH. These are context only, not forecast targets. See docs/prediction-core.md for limits.
 
 **Current version: 0.7.0.** Default three trading sessions; optional `market --bars` for OHLC, `filings` for SEC metadata (requires real SEC contact), unified signed empirical return distribution with CRPS and tail risk. All predictions are research-only pending prospective validation. See [methodology](docs/prediction-core.md).
+
+Current engine: **0.8.0**. New optional FRED yield-curve and SEC same-filing ratio features, matched exploratory ablation, grouped sensitivity, and contemporaneous prospective baseline ledger. Default forecast horizon remains 3 trading sessions. All forecasts are research-only.

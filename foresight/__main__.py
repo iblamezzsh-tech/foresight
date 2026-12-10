@@ -48,6 +48,14 @@ def main():
     filings.add_argument("--cik",required=True,type=int)
     filings.add_argument("--start",required=True)
     filings.add_argument("--out",required=True)
+    macro = subs.add_parser("macro")
+    macro.add_argument("--start",required=True)
+    macro.add_argument("--end",required=True)
+    macro.add_argument("--out",required=True)
+    fund = subs.add_parser("fundamentals")
+    fund.add_argument("--symbol",required=True)
+    fund.add_argument("--cik",required=True,type=int)
+    fund.add_argument("--out",required=True)
     n = subs.add_parser("news")
     n.add_argument("--symbol", required=True)
     n.add_argument("--start", required=True)
@@ -92,6 +100,12 @@ def main():
     mon.add_argument("--ledger", required=True)
     mon.add_argument("--model-id", required=True)
     mon.add_argument("--window", type=int, default=60)
+    review = subs.add_parser("review-baselines")
+    review.add_argument("--registry",default="artifacts/registry")
+    review.add_argument("--model-id",required=True)
+    review.add_argument("--ledger",required=True)
+    review.add_argument("--start",required=True)
+    review.add_argument("--end",required=True)
     args = parser.parse_args()
     try:
         if args.command == "demo":
@@ -112,8 +126,18 @@ def main():
         elif args.command == "filings":
             from .events import collect_filings
             save_csv(collect_filings(args.symbol,args.cik,args.start),args.out)
+        elif args.command == "macro":
+            from .economic import collect_yields
+            save_csv(collect_yields(args.start,args.end),args.out)
+        elif args.command == "fundamentals":
+            from .fundamental import collect_fundamentals
+            save_csv(collect_fundamentals(args.symbol,args.cik),args.out)
         elif args.command == "news":
             save_csv(news(args.symbol, args.start, args.end), args.out)
+        elif args.command == "review-baselines":
+            from .ledger import review_baselines
+            bundle=load(args.registry,args.model_id)
+            print(json.dumps(review_baselines(args.ledger,bundle,args.start,args.end),indent=2,allow_nan=False))
         elif args.command == "monitor":
             print(json.dumps(monitor(args.ledger,args.model_id,args.window),indent=2,allow_nan=False))
         elif args.command == "settle":

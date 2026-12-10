@@ -25,6 +25,7 @@ from .context import split_context, context_complete
 from .observations import validate_bars
 from .unified import fit_unified, forecast as unified_forecast, score as unified_score, fit_atoms
 from .online import candidates as online_candidates, choose as choose_online, extract as extract_online, forecast_replay
+from .diagnostics import grouped_sensitivity
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -187,6 +188,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "target":"strictly positive adjusted close-to-close return",
             "features":cols,"holdout_start":bundle["holdout_start"],"holdout_end":bundle["holdout_end"],
             "train_rows":len(train),"test_rows":len(test),"final_train_rows":len(train),
+            "evaluation_keys_sha256":fingerprint(test[["symbol","date","label_end","target"]].reset_index(drop=True)),
             "metrics":{"model":score,"baseline":scores["historical"],"baselines":scores},
             "selection":{"weights":weights,"regime_weights":regimes,"recipes":recipes,
                          "inner_log_loss":inner_scores,"outer_folds":audit,"stack_weights":stack,"stack_audit":stack_audit,
@@ -252,6 +254,7 @@ def forecast_panel(bundle,data):
     drift=drift_report(bundle["profile"],recent)
     changed_universe=set(latest.symbol)!=set(bundle.get("data_universe",latest.symbol))
     out=[]
+    baseline_live=baseline_predictions(bundle["baseline_state"],latest)
     for i,(_,row) in enumerate(latest.iterrows()):
         reasons=["prospective_validation_required"]
         if not bundle["historical_evidence"]: reasons.append("no_robust_historical_advantage")
@@ -260,6 +263,7 @@ def forecast_panel(bundle,data):
         if stale: reasons.append("stale_or_historical_input")
         if changed_universe: reasons.append("changed_cross_section_universe")
         if not context_complete(latest.iloc[[i]],bundle["features"]).iloc[0]: reasons.append("missing_context_session")
+        if any(pd.isna(row[c]) for c in ("macro_yield3m","macro_yield2y","macro_yield10y") if c in bundle["features"]): reasons.append("missing_recent_macro_data")
         if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
@@ -275,11 +279,13 @@ def forecast_panel(bundle,data):
         out.append({"symbol":row.symbol,"as_of":latest_date.date().isoformat(),"target_session":end,
                     "reference_close":float(row.close),"p_up":float(p[i]),"p_not_up":float(1-p[i]),
                     "expected_return":float(mean[i]),"median_return":float(q[i,1]),
+                    "baseline_probabilities":{name:float(values[i]) for name,values in baseline_live.items()},
                     "p_loss_3pct":float(joint["p_loss_3pct"][i]),"p_gain_3pct":float(joint["p_gain_3pct"][i]),
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
                     "development_probability_bin":empirical,
                     "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]) if online_weights is None else sensitivity({**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],p[i]),
+                    "group_sensitivity":grouped_sensitivity(bundle if online_weights is None else {**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],p[i]),
                     "online_policy":bundle["online_policy"],"online_weights":online_weights[i] if online_weights is not None else None,
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})

@@ -59,3 +59,25 @@ def drift_report(profile,frame):
             result[col]={"missing_rate":float(frame[col].isna().mean()),
                          "outside_training_range":float(((x<ref["low"])|(x>ref["high"])).mean())}
     return result
+
+def grouped_sensitivity(bundle,row,base):
+    """Median replacement within related feature blocks, not causal attribution."""
+    groups={}
+    for col,ref in bundle["profile"].items():
+        if pd.isna(row.iloc[0][col]): continue
+        name=("rates" if col.startswith("macro_") else
+              "fundamentals" if col.startswith("fund_") or col in ("revenue","net_income","margin") else
+              "filings" if col.startswith("filing_") else
+              "news" if col.startswith("news_") else
+              "market_context" if col.startswith(("ctx_","relative_qqq_","universe_")) else
+              "stock_history")
+        groups.setdefault(name,[]).append((col,ref["median"]))
+    frames=[]; names=[]
+    for name,values in groups.items():
+        copy=row.copy()
+        for col,val in values: copy[col]=val
+        frames.append(copy);names.append(name)
+    if not frames: return []
+    p,_=probability(bundle,pd.concat(frames,ignore_index=True))
+    return [{"group":n,"probability_delta":float(base-v),"features":len(groups[n])}
+            for n,v in zip(names,p)]
