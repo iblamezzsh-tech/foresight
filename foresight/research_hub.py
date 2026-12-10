@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 from . import factor_research as factor, event_research as event
 from . import earnings_research as earnings, filing_reaction as filing
-from . import transfer, headlines
+from . import transfer, headlines, information_v2 as information
 from .deep import fit_deep, predict_deep
 from .context import split_context
 from .prediction import evaluate, paired_block_ci
@@ -40,6 +40,14 @@ def inputs(root):
             hashes[filename]=hashlib.sha256(raw).hexdigest()
             import io
             out[name]=pd.read_csv(io.BytesIO(raw),low_memory=False)
+    evidence=root/"information.jsonl"
+    if evidence.is_file():
+        if evidence.stat().st_size > information.MAX_BYTES:
+            raise ValueError("Information input exceeds size limit")
+        raw=evidence.read_bytes()
+        out[information.NAME]=information.load_bytes(raw)
+        hashes[evidence.name]=hashlib.sha256(raw).hexdigest()
+        hashes["information_version"]=information.VERSION
     snapshots=[]
     for path in sorted((root/"headlines").glob("*.json")):
         raw=path.read_bytes()
@@ -155,6 +163,18 @@ def fit(prices,train,raw,cutoff):
         state["status"][name]={"status":"trained_shadow","train_rows":len(tr),"train_dates":int(tr.date.nunique()),
                                 "train_label_end":tr.label_end.max().date().isoformat()}
         if name=="deep":state["status"][name].update(architecture=model["architecture"],converged=model["converged"],iterations=model["iterations"])
+    if information.NAME in raw:
+        frame=information.panel(raw[information.NAME],train)
+        tr=frame.merge(train[["symbol","date","target","label_end"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
+        tr=tr.dropna(subset=["target"])
+        model=information.fit(tr)
+        state["status"][information.NAME]={"status":"trained_shadow" if model is not None else "unavailable",
+            "reason":None if model is not None else "insufficient_information_observations",
+            "train_rows":len(tr),"train_dates":int(tr.date.nunique())}
+        if model is not None:
+            state["models"][information.NAME]=model
+            state["status"][information.NAME]["calibration_status"]=model["calibration_status"]
+            state["status"][information.NAME]["calibration_details"]=model.get("calibration_details")
     return state
 
 def headline_predictions(model,raw,keys,observed_before=None):
@@ -179,6 +199,16 @@ def predict(state,prices,keys,raw,observed_before=None):
     frames,_,_=panels(prices,raw)
     out={}
     for name,model in state["models"].items():
+        if name==information.NAME:
+            records=raw.get(name,[])
+            if observed_before is not None:
+                records=[r for r in records if r["observed"]<=observed_before]
+            f=information.panel(records,keys)
+            if not f.empty:
+                p=information.predict(model,f)
+                if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid information probability")
+                out[name]=f[["symbol","date"]].assign(p=p)
+            continue
         if name=="headline":
             out[name]=headline_predictions(model,raw,keys,observed_before);continue
         if name not in frames:continue
@@ -198,7 +228,8 @@ def evaluate_matched(state,pred,test,primary):
     result=catalog()
     reference=test[["symbol","date","target"]].copy()
     reference["primary"]=primary
-    for name in NAMES:
+    names=tuple(dict.fromkeys((*NAMES,*state["status"])))
+    for name in names:
         report={**state["status"].get(name,{"status":"unavailable","reason":"older_research_schema"}),"weight":0.}
         f=reference.merge(pred.get(name,pd.DataFrame(columns=["symbol","date","p"])),on=["symbol","date"],how="inner",validate="one_to_one") if name in pred else reference.iloc[:0]
         report.update({"test_rows":len(f),"coverage":len(f)/len(reference) if len(reference) else 0.})
@@ -207,8 +238,11 @@ def evaluate_matched(state,pred,test,primary):
             report.update({"metrics":{**evaluate(f.target,p),**date_scores(f,p)},
                            "matched_primary":{**evaluate(f.target,b),**date_scores(f,b)},
                            "matched_neutral":{**evaluate(f.target,n),**date_scores(f,n)},
-                           "paired_brier_vs_primary":paired_block_ci(f,p,b,3,alpha=.05/len(NAMES)),
+                           "paired_brier_vs_primary":paired_block_ci(f,p,b,3,alpha=.05/len(names)),
                            "evidence":"exploratory_matched_subset_not_promotion"})
+        if name==information.NAME and len(f):
+            from .information_validation import diagnostics
+            report["reliability"]=diagnostics(f.target,p)
         result["experts"][name]=report
     return result
 
@@ -220,5 +254,5 @@ def attach(report,state,pred):
         row["research_experts"]={name:{"p_up":lookup.get(name,{}).get(key),"weight":0.,
             "status":"shadow_prediction" if key in lookup.get(name,{}) else "unavailable",
             "reason":None if key in lookup.get(name,{}) else state["status"].get(name,{}).get("reason","no_eligible_current_observation")}
-            for name in NAMES}
+            for name in tuple(dict.fromkeys((*NAMES,*state["status"])))}
     return report

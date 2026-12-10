@@ -1,6 +1,6 @@
 # Foresight development architecture
 
-Current primary engine: V0.9.0. The research integration has schema 1. All six
+Current primary engine: V0.9.0. The research integration has schema 2 (schema 1 remains readable). All
 research experts are shadow-only: their weights are exactly zero, and they
 cannot alter the primary probability, return distribution or abstention.
 The existing archived V0.9 model and research-state branch remain unchanged.
@@ -58,3 +58,11 @@ Each stage requires passing functional and evidence gates appropriate to its
 purpose. No code-only change can certify actual future predictive skill.
 
 Available shadow probabilities are recorded by the standard forecast --ledger path with the primary forecast in the same SQLite transaction. Missing expert values are not written as fake probabilities. Existing research-state and frozen workflow are preserved; the new hub is available for new model runs, not silently inserted into the archived model.
+
+## Information Intelligence V2 (optional challenger)
+
+See [information-v2](information-v2.md). An optional information expert is present only when `information.jsonl` is supplied. It uses an exchange-close observation cutoff, independent of QQQ, and has exactly zero decision weight. Existing existing research artifacts and archived source revisions remain usable. Its feature schema/version is included in research input identity. It does not replace legacy research or certify a predictive edge.
+
+V2.3 adds explicit local source capture with versioned observation storage and optional purged chronological calibration; see [capture](information-capture.md).
+
+Information V2.5 adds an optional information_v2 expert alongside the existing deep expert, without changing primary forecasts or bandit policy. The input is information.jsonl; see [V2.5](information-v2.5.md). The Data Intelligence fundamental module remains under Section 01 ownership.
