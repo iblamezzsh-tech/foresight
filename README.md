@@ -76,3 +76,7 @@ See [integration contracts](docs/integration-contracts.md) for observed Data V3 
 ## Neural World Model V1
 
 New three-session training runs include a CPU neural transition expert, trained on future observable price/volume/volatility states and calibrated on a separate chronological block. It produces joint return-path scenarios and an immutable research probability. See [neural world model](docs/neural-world.md). Old model bundles are not retroactively retrained.
+
+## Foresight 2.0 — unified cognitive core
+
+The three-session primary research model now uses a development-gated multi-domain meta-learner, with contextual pooling, missing-input fallback, coherent risk outputs and immutable reference/provenance recording. See [architecture and validation contract](docs/cognitive-core.md). Old model bundles are unchanged.
