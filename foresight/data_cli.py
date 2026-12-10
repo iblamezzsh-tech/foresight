@@ -87,6 +87,13 @@ def main(argv=None):
     rc.add_argument("--end")
     rc.add_argument("--rtol",type=float,default=.005)
     rc.add_argument("--atol",type=float,default=0)
+    mo=sub.add_parser("data-monitor")
+    mo.add_argument("--plan")
+    ma=sub.add_parser("maintain")
+    ma.add_argument("--plan",required=True)
+    ma.add_argument("--cycles",type=int,default=1)
+    ma.add_argument("--interval-seconds",type=float,default=300)
+    ma.add_argument("--force",action="store_true")
     sub.add_parser("records-verify")
     sub.add_parser("health")
     sub.add_parser("verify")
@@ -169,6 +176,17 @@ def main(argv=None):
             result.update(rows=len(f),export_sha=digest(data),evidence=evidence)
             atomic_write(args.out,data)
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
+        elif args.command in ("maintain","data-monitor"):
+            from .data_operations import monitor,run_cycles
+            plan=json.loads(Path(args.plan).read_text()) if args.plan else None
+            if args.command=="data-monitor":
+                result=monitor(w,plan)
+            else:
+                for result in run_cycles(w,plan,cycles=args.cycles,interval_seconds=args.interval_seconds,force=args.force):
+                    print(json.dumps(result,indent=2,allow_nan=False),flush=True)
+                if not result["complete"]:
+                    p.exit(1,"Data maintenance incomplete\n")
+                return
         elif args.command=="capture-market":
             from .data_capture import capture_market
             result=capture_market(w,json.loads(Path(args.mapping).read_text()),start=args.start,end=args.end)

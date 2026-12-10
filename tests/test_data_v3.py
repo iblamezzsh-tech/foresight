@@ -86,3 +86,41 @@ class V3Tests(unittest.TestCase):
         self.assertEqual(f.price_status.tolist(),["ok"])
         self.assertAlmostEqual(f.ret60.iloc[0],0)
         self.assertFalse(r["model_eligible"])
+
+
+    def test_maintenance_catchup_backoff_and_resume(self):
+        from foresight.data_operations import maintain,monitor
+        plan={"mapping":{"X":"ID","Y":"ID2"},"start":"2024-07-02","max_catchup_sessions":1}
+        calls=[]
+        def capture(w,mapping,*,start,end):
+            ticker=next(iter(mapping))
+            calls.append((ticker,start,end))
+            if ticker=="Y":raise RuntimeError("provider error")
+            return {"snapshot":"fixture","added":1}
+        with patch("foresight.data_operations.latest_completed",return_value=pd.Timestamp("2024-07-05")),patch("foresight.data_operations.capture_market",side_effect=capture):
+            r=maintain(self.w,plan)
+            self.assertFalse(r["complete"])
+            self.assertEqual(r["jobs"][0]["checkpoint"],"2024-07-02")
+            self.assertEqual(r["jobs"][1]["status"],"failed")
+            r=maintain(self.w,plan)
+            self.assertEqual(r["jobs"][0]["checkpoint"],"2024-07-03")
+            self.assertEqual(r["jobs"][1]["status"],"backoff")
+            self.assertEqual(len(calls),3)
+            r=maintain(self.w,plan)
+            self.assertEqual(r["jobs"][0]["checkpoint"],"2024-07-05")
+            self.assertFalse(monitor(self.w,plan)["healthy"])
+            self.assertEqual(maintain(self.w,plan)["jobs"][0]["status"],"up_to_date")
+
+    def test_maintenance_lease_recovery(self):
+        from foresight.data_operations import _setup,_claim,_finish
+        _setup(self.w)
+        state,skip=_claim(self.w,"market:ID","config","first",False)
+        self.assertIsNone(skip)
+        self.assertEqual(_claim(self.w,"market:ID","config","second",True)[1],"busy")
+        with self.w.connect() as db:
+            db.execute("UPDATE data_maintenance SET lease_until='2000-01-01T00:00:00.000000+00:00'")
+        state,skip=_claim(self.w,"market:ID","config","second",False)
+        self.assertIsNone(skip)
+        with self.assertRaisesRegex(RuntimeError,"lease lost"):
+            _finish(self.w,"market:ID","first","success",checkpoint="2024-07-05")
+        _finish(self.w,"market:ID","second","success",checkpoint="2024-07-05")
