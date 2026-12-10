@@ -239,13 +239,18 @@ def fit_calibrator(p,y):
     return m if m.coef_[0,0]>0 else None
 
 
-def stacked_probability(bundle, frame):
-    from .stacking import baseline_predictions, mix_experts, short_prediction
+def expert_predictions(bundle, frame):
+    from .stacking import baseline_predictions, short_prediction
     raw, spread=combine(raw_predictions(bundle["models"],frame,bundle["features"]),
                         bundle["regime_weights"],bundle["weights"],frame)
     pred=baseline_predictions(bundle["baseline_state"],frame)
     pred["ensemble"]=raw
     pred["short_context"]=short_prediction(bundle["short_expert"],frame)
+    return pred,spread
+
+def stacked_probability(bundle,frame):
+    from .stacking import mix_experts
+    pred,spread=expert_predictions(bundle,frame)
     p=mix_experts(pred,bundle["stack_weights"])
     active=[pred[k] for k,w in bundle["stack_weights"].items() if w>0]
     active_spread=np.ptp(np.stack(active),axis=0) if len(active)>1 else np.zeros(len(frame))

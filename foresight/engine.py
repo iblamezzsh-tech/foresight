@@ -24,6 +24,7 @@ from .stacking import fit_baselines, baseline_predictions, calibration_parts, fi
 from .context import split_context, context_complete
 from .observations import validate_bars
 from .unified import fit_unified, forecast as unified_forecast, score as unified_score, fit_atoms
+from .online import candidates as online_candidates, choose as choose_online, extract as extract_online, forecast_replay
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -123,11 +124,18 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     from .stacking import apply_calibration
     early_cal=apply_calibration(early_p,calibrator,calibration_policy)
     late_cal=apply_calibration(late_p,calibrator,calibration_policy)
+    intermediate["replay_start"]=cal_start.date().isoformat()
+    # Frozen base experts generate the replay; no early/late labels fit them.
+    replay_frame,replays=online_candidates(intermediate,data)
+    online_policy,online_scores=choose_online(replay_frame,replays,late,late_cal)
+    if online_policy!="static":
+        early_cal,*_=extract_online(replay_frame,replays[online_policy],early)
+        late_cal,*_=extract_online(replay_frame,replays[online_policy],late)
     unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
             "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"calibration_policy":calibration_policy,
-            "unified":unified,
+            "unified":unified,"replay_start":cal_start.date().isoformat(),"online_policy":online_policy,
             "financial_features":bool(events is not None and not events.empty and events.kind.isin(["revenue","net_income"]).any()),
             "profile":reference_profile(train,cols),
             "event_features":bool(events is not None and not events.empty),
@@ -140,12 +148,13 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "calibrated_until":cal.label_end.max().date().isoformat(),
             "holdout_start":test_start.date().isoformat(),
             "holdout_end":test.label_end.max().date().isoformat()}
-    p,spread=probability(bundle,test)
+    static_test_p,_=probability(bundle,test)
+    p,spread,_,_=forecast_replay(bundle,data,test)
     joint=unified_forecast(unified,test,p,horizon)
     q,mean=joint["q"],joint["mean"]
     baseline=baseline_predictions(base_state,test)
     # Policy support is estimated on development calibration only, never the final holdout.
-    policy_p,_=probability(bundle,late)
+    policy_p=late_cal
     bundle["probability_support"]=probability_support(late.target,policy_p)
     bundle["model_version_context"]="historical research; no trading signal"
     approved,score,scores,intervals=gate(test,p,baseline,horizon,True)
@@ -194,6 +203,10 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                         "paired_brier":intervals,"familywise_alpha":.05,
                         "mean_model_disagreement":float(spread.mean())},
             "holdout_by_symbol":by_symbol,"holdout_by_regime":by_regime,
+            "online_learning":{"selected_policy":online_policy,"development_log_loss":online_scores,
+                "static_reference":evaluate(test.target,static_test_p),
+                "candidate_diagnostics":{name:evaluate(test.target,extract_online(replay_frame,r,test)[0]) for name,r in replays.items()},
+                "scope":"Delayed-feedback replay: prior matured evaluation outcomes update weights, never future outcomes. Not prospective."},
             "conditional_evaluation":conditional_metrics(test,p,q,mean,baseline),
             "selective_evaluation":decision_diagnostics(test,p,spread,bundle),
             "research_only":True,
@@ -203,7 +216,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                                "python":platform.python_version(),"sklearn":sklearn.__version__,
                                "pandas":pd.__version__,"numpy":np.__version__},
             "warnings":["Research only; no investment advice or established trading edge.",
-                        "No refit on holdout labels: forecasts use the exact evaluated model.",
+                        "Base estimators remain frozen; selected online policy may adapt only to strictly matured past labels.",
                         "All forecasts are research-only until prospective validation is established; no approval from historical evidence alone.",
                         "Intervals are empirical; dependent market returns violate exchangeability.",
                         "Survivorship and vendor revisions require a point-in-time licensed dataset.",
@@ -229,7 +242,7 @@ def forecast_panel(bundle,data):
         raise ValueError("No current observations with sufficient history")
     if latest_date<=pd.Timestamp(bundle["calibrated_until"]):
         raise ValueError("Cannot forecast before model calibration labels mature")
-    p,spread=probability(bundle,latest)
+    p,spread,online_weights,matured=forecast_replay(bundle,data,latest)
     joint=unified_forecast(bundle["unified"],latest,p,bundle["horizon"])
     q,mean=joint["q"],joint["mean"]
     end=target_session(latest_date,bundle["horizon"]).date().isoformat()
@@ -250,7 +263,7 @@ def forecast_panel(bundle,data):
         if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
-        if bundle["stack_weights"]=={"neutral":1.0}: reasons.append("neutral_expert_only")
+        if bundle["online_policy"]=="static" and bundle["stack_weights"]=={"neutral":1.0}: reasons.append("neutral_expert_only")
         bin_index=min(int(p[i]*10),9)
         empirical=bundle.get("probability_support",{}).get(str(bin_index))
         if empirical is None or empirical["count"]<30 or abs(empirical["observed_frequency"]-empirical["mean_probability"])>.15:
@@ -266,7 +279,9 @@ def forecast_panel(bundle,data):
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
                     "development_probability_bin":empirical,
-                    "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]),
+                    "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]) if online_weights is None else sensitivity({**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],p[i]),
+                    "online_policy":bundle["online_policy"],"online_weights":online_weights[i] if online_weights is not None else None,
+                    "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
