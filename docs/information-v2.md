@@ -41,7 +41,7 @@ and character TF-IDF and regularized logistic regression. It requires at least
 100 distinct training dates, 200 rows and both classes. These are minimums,
 not evidence of model adequacy. Vocabulary is learned from supplied text and
 may retain terms: only use material whose license permits this. No external
-language model is claimed. Probabilities are uncalibrated research outputs.
+language model is claimed. Where sufficient independent dates exist, a purged chronological training/calibration/selection split chooses a prespecified mapping using log loss. Otherwise the candidate is explicitly uncalibrated. Holdout reports fixed-bin reliability; no gate is certified.
 
 ## Use and evaluation
 
@@ -62,3 +62,7 @@ financial NLP/event/entity benchmarks; coverage and contradiction evaluation;
 separate chronological calibration and locked prospective comparisons against
 all baselines; stable performance across sectors and market regimes. A
 successful CI does not establish predictive edge or automatic promotion.
+
+## Local real-source capture (V2.3)
+
+See [capture and validation](information-capture.md). The collector is opt-in and stores first-seen revisions and coverage in a local SQLite database. It never backdates observed_at. No provider access or coverage is certified by fixture tests.

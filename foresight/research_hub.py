@@ -158,13 +158,16 @@ def fit(prices,train,raw,cutoff):
                                 "train_label_end":tr.label_end.max().date().isoformat()}
     if information.NAME in raw:
         frame=information.panel(raw[information.NAME],train)
-        tr=frame.merge(train[["symbol","date","target"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
+        tr=frame.merge(train[["symbol","date","target","label_end"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
         tr=tr.dropna(subset=["target"])
         model=information.fit(tr)
         state["status"][information.NAME]={"status":"trained_shadow" if model is not None else "unavailable",
             "reason":None if model is not None else "insufficient_information_observations",
             "train_rows":len(tr),"train_dates":int(tr.date.nunique())}
-        if model is not None:state["models"][information.NAME]=model
+        if model is not None:
+            state["models"][information.NAME]=model
+            state["status"][information.NAME]["calibration_status"]=model["calibration_status"]
+            state["status"][information.NAME]["calibration_details"]=model.get("calibration_details")
     return state
 
 def headline_predictions(model,raw,keys,observed_before=None):
@@ -229,6 +232,9 @@ def evaluate_matched(state,pred,test,primary):
                            "matched_neutral":{**evaluate(f.target,n),**date_scores(f,n)},
                            "paired_brier_vs_primary":paired_block_ci(f,p,b,3,alpha=.05/len(names)),
                            "evidence":"exploratory_matched_subset_not_promotion"})
+        if name==information.NAME and len(f):
+            from .information_validation import diagnostics
+            report["reliability"]=diagnostics(f.target,p)
         result["experts"][name]=report
     return result
 

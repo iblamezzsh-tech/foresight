@@ -23,7 +23,7 @@ from sklearn.preprocessing import StandardScaler
 
 from .stacking import date_weights
 
-VERSION = "information-v2.2"
+VERSION = "information-v2.3"
 NAME = "information_v2"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 50_000
@@ -68,6 +68,8 @@ COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreem
                x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)]
 
 def stamp(value):
+    if not isinstance(value, (str, pd.Timestamp)) and not hasattr(value, "tzinfo"):
+        raise ValueError("Explicit timezone-aware timestamp required")
     t = pd.Timestamp(value)
     if pd.isna(t) or t.tzinfo is None:
         raise ValueError("Explicit timezone-aware timestamp required")
@@ -296,7 +298,7 @@ def panel(records, keys):
             result.append({"symbol": symbol, "date": day, **f})
     return pd.DataFrame(result, columns=cols).astype({"date":"datetime64[ns]"})
 
-def fit(frame):
+def fit_base(frame):
     """Train on caller's purged keys. Vocabulary and scaler are fitted here only."""
     if len(frame) < MIN_ROWS or frame.date.nunique() < MIN_DATES or frame.target.nunique() != 2:
         return None
@@ -312,13 +314,27 @@ def fit(frame):
     model.fit(x, frame.target.astype(int), sample_weight=date_weights(frame)*len(frame))
     return {"version": VERSION, "word": word, "char": char, "scaler": scaler, "model": model}
 
-def predict(state, frame):
+def predict_base(state, frame):
     if state["version"] != VERSION:
         raise ValueError("Unsupported information model version")
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
     x = hstack([csr_matrix(state["scaler"].transform(frame[COLUMNS])),
                 state["word"].transform(texts), state["char"].transform(texts)], format="csr")
     return state["model"].predict_proba(x)[:, 1]
+
+def fit(frame):
+    from .information_validation import fit_policy
+    state = fit_policy(frame, fit_base, predict_base)
+    if state is not None:
+        return state
+    state = fit_base(frame)
+    if state is not None:
+        state["calibration_status"] = "insufficient_independent_blocks"
+    return state
+
+def predict(state, frame):
+    from .information_validation import apply
+    return apply(state, predict_base(state, frame))
 
 def main():
     import argparse
