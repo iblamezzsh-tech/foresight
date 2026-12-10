@@ -23,6 +23,11 @@ def analyze(row):
         value=float(row["bandit_shadow"]["p_up"])
         if not math.isfinite(value) or not 0<=value<=1:raise ValueError("Invalid bandit probability")
         facts.append({"domain":"experience","source":"bandit","value":value})
+    if "adaptive_fusion" in row:
+        fusion=row["adaptive_fusion"]
+        value=float(fusion["p_up"])
+        if not math.isfinite(value) or not 0<=value<=1:raise ValueError("Invalid fusion probability")
+        facts.append({"domain":"experience","source":"adaptive_fusion","value":value})
     # Compare opinions, not independent observations; correlated experts
     # cannot be treated as independent evidence or votes of confidence.
     interval=row.get("return_interval90")
@@ -30,7 +35,12 @@ def analyze(row):
     flags=list(row.get("abstention_reasons",[]))
     if spread>.2:flags.append("cross_domain_disagreement")
     if missing:flags.append("missing_research_domains")
-    return {"type":"domain_reasoning_not_agi","facts":facts,"missing_experts":missing,
+    domain_views={}
+    for fact in facts:
+        domain_views.setdefault(fact["domain"],[]).append(fact["value"])
+    summary={d:{"opinions":len(v),"min_probability":min(v),"max_probability":max(v),
+                "direction":"positive" if min(v)>.55 else "nonpositive" if max(v)<.45 else "mixed_or_neutral"} for d,v in domain_views.items()}
+    return {"domain_views":summary,"type":"domain_reasoning_not_agi","facts":facts,"missing_experts":missing,
         "scenarios":[{"name":"positive_return","probability":p},
                      {"name":"nonpositive_return","probability":1-p}],
         "empirical_return_interval90":interval,"expert_spread":spread,
@@ -38,5 +48,17 @@ def analyze(row):
         "conclusion":"research_only"}
 
 def attach(report):
-    for row in report["forecasts"]:row["reasoning"]=analyze(row)
+    studies=report.get("scenario_research",{})
+    for row in report["forecasts"]:
+        row["reasoning"]=analyze(row)
+        row["reasoning"]["scenario_evidence"]={"scope":"market_panel_not_symbol_specific","identification":studies.get("identification","not_established"),"studies":studies.get("studies",{})}
+        row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
+        # Bounded research priorities; recommendations only, no external action.
+        tasks=[]
+        if row["reasoning"]["missing_experts"]:tasks.append({"priority":1,"action":"inspect_missing_expert_inputs","experts":row["reasoning"]["missing_experts"]})
+        if row["reasoning"]["expert_spread"]>.2:tasks.append({"priority":2,"action":"compare_matched_expert_errors"})
+        if row["reasoning"]["experience_policy"]!="shadow_validation_passed":tasks.append({"priority":3,"action":"collect_and_settle_more_prospective_cohorts"})
+        if any(s.get("status")!="adjusted_association_only" for s in studies.get("studies",{}).values()):
+            tasks.append({"priority":4,"action":"inspect_scenario_overlap_and_controls"})
+        row["reasoning"]["research_priorities"]=tasks
     return report

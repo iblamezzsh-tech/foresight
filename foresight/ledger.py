@@ -81,6 +81,7 @@ def record(path,report,bundle):
     expert_inserted=0
     research_inserted=0
     bandit_inserted=0
+    fusion_inserted=0
     try:
         with db:
             for f in report["forecasts"]:
@@ -123,6 +124,16 @@ def record(path,report,bundle):
                     if prev is not None and prev!=(action,detail):raise ValueError("Attempted policy revision")
                     if prev is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,action,detail))
                     entries.append((bundle["model_id"]+":policy:"+POLICY,b["p_up"],"research","bandit"))
+                if "adaptive_fusion" in f:
+                    from .adaptive_fusion import POLICY as fusion_policy, validate
+                    policy=report["adaptive_fusion"]
+                    p=validate(f,policy)
+                    detail=json.dumps(policy,sort_keys=True,allow_nan=False)
+                    key=(bundle["model_id"],latest,fusion_policy)
+                    prev=db.execute("SELECT action,details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",key).fetchone()
+                    if prev is not None and prev!=(policy["action"],detail):raise ValueError("Attempted fusion policy revision")
+                    if prev is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,policy["action"],detail))
+                    entries.append((bundle["model_id"]+":policy:"+fusion_policy,p,"research","fusion"))
                 for mid,p,status,category in entries:
                     key=(mid,f["symbol"],latest,bundle["horizon"])
                     current=(p,f["reference_close"],target,status)
@@ -148,10 +159,11 @@ def record(path,report,bundle):
                     elif category=="expert": expert_inserted+=1
                     elif category=="research": research_inserted+=1
                     elif category=="bandit": bandit_inserted+=1
+                    elif category=="fusion": fusion_inserted+=1
                     else: inserted+=1
     finally:
         db.close()
-    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"bandit_inserted":bandit_inserted,"origin":latest}
+    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"bandit_inserted":bandit_inserted,"fusion_inserted":fusion_inserted,"origin":latest}
 
 def settle(path,prices,store=None,cutoff=None):
     validate_sessions(prices)

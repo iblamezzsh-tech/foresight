@@ -351,7 +351,9 @@ def forecast_panel(bundle,data):
                     "online_policy":bundle["online_policy"],"online_weights":online_weights[i] if online_weights is not None else None,
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
-    return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
+    from .causal_research import study
+    scenarios=study(data,latest_date,bundle["horizon"])
+    return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,"scenario_research":scenarios,
             **({"world_state":world_report} if world_report is not None else {}),
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
