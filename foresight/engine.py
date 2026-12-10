@@ -19,6 +19,7 @@ from .sessions import validate_sessions, latest_completed, target_session
 from .intelligence import panel, select_nested, fit_family, raw_predictions, combine, fit_calibrator, probability, selected_features
 from .distribution import fit_distribution, predict_distribution, distribution_metrics
 from .diagnostics import reference_profile, support, sensitivity, drift_report
+from .evaluation import conditional_metrics, decision_diagnostics, date_scores, probability_support
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -45,12 +46,19 @@ def normalize(prices, events, as_of):
         e=e.loc[e.available_on<=cutoff].sort_values(["symbol","available_on","event_id"]).reset_index(drop=True)
     return p,e
 
-def split(data,horizon):
+def split(data,horizon,holdout_start=None):
     dates=dates_of(data)
     minimum=max(420, 12*horizon+240)
     if len(dates)<minimum:
         raise ValueError(f"Need {minimum} complete labeled dates for nested validation")
-    test_start=dates[int(len(dates)*.8)]
+    if holdout_start is None:
+        test_start=dates[int(len(dates)*.8)]
+    else:
+        test_start=pd.Timestamp(holdout_start).normalize()
+        if test_start not in dates:
+            raise ValueError("Holdout start must be a labeled exchange-session date")
+        if (dates<test_start).sum()<int(minimum*.8) or (dates>=test_start).sum()<max(40,4*horizon):
+            raise ValueError("Explicit holdout does not leave sufficient development/test dates")
     dev=before(data,test_start)
     dev_dates=dates_of(dev)
     cal_start=dev_dates[int(len(dev_dates)*.75)]
@@ -72,28 +80,30 @@ def baselines(train,test):
     momentum.fit(train[cols],train.target.astype(int))
     return {"historical":np.full(len(test),prior),"neutral":np.full(len(test),.5),
             "ticker_prior":test.symbol.map(ticker).fillna(prior).to_numpy(),
-            "momentum":momentum.predict_proba(test[cols])[:,1]}
+            "momentum":momentum.predict_proba(test[cols])[:,1],
+            "trailing_frequency":test.horizon_up_rate60.fillna(prior).clip(1e-6,1-1e-6).to_numpy()}
 
 def date_loss(frame,p):
     d=pd.DataFrame({"date":frame.date.to_numpy(),"loss":(p-frame.target.to_numpy())**2})
     return float(d.groupby("date").loss.mean().mean())
 
 def gate(test,p,base,horizon,calibrated):
-    score=evaluate(test.target,p)
-    scores={name:evaluate(test.target,v) for name,v in base.items()}
+    score={**evaluate(test.target,p),**date_scores(test,p)}
+    scores={name:{**evaluate(test.target,v),**date_scores(test,v)} for name,v in base.items()}
     intervals={name:paired_block_ci(test,p,v,horizon,alpha=.05/len(base)) for name,v in base.items()}
     passed=bool(calibrated and all(intervals[n]["ci95"] is not None and intervals[n]["ci95"][1]<0
+                    and score["date_brier"]<scores[n]["date_brier"] and score["date_log_loss"]<scores[n]["date_log_loss"]
                     and score["brier"]<scores[n]["brier"] and score["log_loss"]<scores[n]["log_loss"]
                     for n in base))
     return passed,score,scores,intervals
 
-def run(prices,events=None,horizon=7,registry=None,as_of=None):
+def run(prices,events=None,horizon=7,registry=None,as_of=None,holdout_start=None):
     if not isinstance(horizon,int) or not 1<=horizon<=30:
         raise ValueError("Horizon must be an integer from 1 to 30 sessions")
     prices,events=normalize(prices,events,as_of)
     data,cols=panel(prices,events,horizon)
     eligible=data.dropna(subset=["ret60","vol20","target","label_end","future_return"])
-    train,cal,test,cal_start,test_start=split(eligible,horizon)
+    train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
     recipes,weights,regimes,inner_scores,audit=select_nested(train,cols)
     models=fit_family(train,cols,recipes)
     pcal,_=combine(raw_predictions(models,cal,cols),regimes,weights,cal)
@@ -115,6 +125,8 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None):
     p,spread=probability(bundle,test)
     q,mean=predict_distribution(bundle,test)
     baseline=baselines(train,test)
+    bundle["probability_support"]=probability_support(test.target,p)
+    bundle["model_version_context"]="historical research; no trading signal"
     approved,score,scores,intervals=gate(test,p,baseline,horizon,calibrator is not None)
     dist=distribution_metrics(test.future_return,q,mean)
     base_dist=distribution_metrics(test.future_return,np.tile(base_q,(len(test),1)),
@@ -122,13 +134,14 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None):
     # Empirical interval performance must be adequate; thresholds are fixed,
     # exploratory and conservative rather than optimized trading rules.
     distribution_ok=dist["coverage90"]>=.85 and dist["interval_score"]<base_dist["interval_score"]
-    bundle["historical_evidence"]=bool(approved)
+    bundle["historical_evidence"]=bool(approved and registry is not None)
     bundle["distribution_evidence"]=bool(distribution_ok)
     bundle["prices_sha256"]=fingerprint(prices)
     bundle["events_sha256"]=fingerprint(events) if events is not None else None
     bundle["model_id"]=hashlib.sha256(json.dumps({
         "version":VERSION,"horizon":horizon,"prices":bundle["prices_sha256"],
         "events":bundle["events_sha256"],"recipes":recipes,"features":cols,
+        "holdout_start":bundle["holdout_start"],"holdout_end":bundle["holdout_end"],
         "numpy":np.__version__,"sklearn":sklearn.__version__,
         "pandas":pd.__version__},sort_keys=True).encode()).hexdigest()[:24]
     bundle["synthetic"]=bool(prices.symbol.str.startswith("DEMO_").any())
@@ -155,6 +168,9 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None):
                         "paired_brier":intervals,"familywise_alpha":.05,
                         "mean_model_disagreement":float(spread.mean())},
             "holdout_by_symbol":by_symbol,"holdout_by_regime":by_regime,
+            "conditional_evaluation":conditional_metrics(test,p,q,mean,baseline),
+            "selective_evaluation":decision_diagnostics(test,p,spread,bundle),
+            "research_only":True,
             "reproducibility":{"seed":42,"prices_sha256":bundle["prices_sha256"],
                                "events_sha256":bundle["events_sha256"],
                                "python":platform.python_version(),"sklearn":sklearn.__version__,
@@ -165,6 +181,9 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None):
                         "Survivorship and vendor revisions require a point-in-time licensed dataset.",
                         "Source coverage, revisions, and current universe are not independently certified.",
                         "Repeated external holdout access cannot be prevented."]}
+    if not registry:
+        report["evidence"]["passed"]=False
+        report["evidence"]["reason"]="unregistered_experiment"
     if registry:
         from .registry import register
         report["registry"]=register(registry,bundle,report)
@@ -201,6 +220,10 @@ def forecast_panel(bundle,data):
         if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
+        bin_index=min(int(p[i]*10),9)
+        empirical=bundle.get("probability_support",{}).get(str(bin_index))
+        if empirical is None or empirical["count"]<30 or abs(empirical["observed_frequency"]-empirical["mean_probability"])>.15:
+            reasons.append("weak_empirical_probability_support")
         s=support(bundle["profile"],row)
         if s["outlier_fraction"]>.2 or s["unexpected_missing"]: reasons.append("outside_training_support")
         if bundle["event_features"] and (pd.isna(row.revenue) or pd.isna(row.net_income)):
@@ -210,6 +233,7 @@ def forecast_panel(bundle,data):
                     "expected_return":float(mean[i]),"median_return":float(q[i,1]),
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
+                    "historical_probability_bin":empirical,
                     "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]),
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
@@ -219,6 +243,8 @@ def predict_saved(bundle,prices,events=None,as_of=None):
     with threadpool_limits(limits=1):
         prices,events=normalize(prices,events,as_of)
         data,cols=panel(prices,events,bundle["horizon"])
+        if bundle["version"]!=VERSION:
+            raise ValueError("Registered model uses a different engine version; retain its original environment")
         if cols!=bundle["features"]:
             raise ValueError("Feature schema differs from registered model")
         return {"version":bundle["version"],"model_id":bundle["model_id"],

@@ -53,6 +53,7 @@ def main():
     r.add_argument("--journal")
     r.add_argument("--registry", default="artifacts/registry")
     r.add_argument("--as-of")
+    r.add_argument("--holdout-start")
     r.add_argument("--horizons", nargs="+", type=int)
     f = subs.add_parser("forecast")
     f.add_argument("--model-id", required=True)
@@ -117,7 +118,7 @@ def main():
             prices, events = read_prices(args.prices), read_events(args.events)
             horizons = list(dict.fromkeys(args.horizons or [args.horizon]))
             for horizon in horizons:
-                report = run_prediction(prices, events, horizon, args.registry, args.as_of)
+                report = run_prediction(prices, events, horizon, args.registry, args.as_of, args.holdout_start)
                 report["created_at"] = datetime.now(timezone.utc).isoformat()
                 print(json.dumps(report, indent=2, allow_nan=False))
                 if args.journal:

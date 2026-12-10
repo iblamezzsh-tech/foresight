@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .sessions import latest_completed, target_session, validate_sessions
+from .sessions import latest_completed, target_session, validate_sessions, origin_window_open, sessions
 from .prediction import paired_block_ci, evaluate
 from .registry import load
 
@@ -50,6 +50,8 @@ def record(path,report,bundle):
     if bundle["holdout_end"]>=latest:
         raise ValueError("Prospective origin must be after the evaluated holdout")
     now=datetime.now(timezone.utc).isoformat()
+    if not origin_window_open(latest, now):
+        raise ValueError("Forecast recording closes at next session open")
     db=connect(path)
     inserted=0
     try:
@@ -99,10 +101,12 @@ def settle(path,prices):
         db.close()
     return {"settled":settled,"missing_prices":missing,"origin_price_revisions":revisions}
 
-def compare(path,champion,challenger,start,end):
+def compare(path,champion,challenger,start,end,expected_symbols=None):
     if champion==challenger or pd.Timestamp(start)>pd.Timestamp(end):
         raise ValueError("Need two distinct models and an ordered review window")
     start=pd.Timestamp(start).date().isoformat(); end=pd.Timestamp(end).date().isoformat()
+    if pd.Timestamp(end)>latest_completed():
+        raise ValueError("Review must end on or before the latest completed session")
     db=connect(path)
     try:
         frames=[]
@@ -128,6 +132,12 @@ def compare(path,champion,challenger,start,end):
     ci=paired_block_ci(paired,new,old,horizon)
     # Require equal evaluated coverage, enough time blocks and lower proper scores.
     coverage=len(paired)==len(left)==len(right)==expected_counts[0]==expected_counts[1]
+    expected_dates=sessions(start,end)
+    expected_origins=expected_dates[:-horizon] if len(expected_dates)>horizon else expected_dates[:0]
+    expected_symbols=set(expected_symbols or paired.symbol.unique())
+    expected_keys={(d.date().isoformat(),s) for d in expected_origins for s in expected_symbols}
+    observed_keys=set(zip(paired.origin,paired.symbol))
+    coverage=coverage and expected_keys==observed_keys
     passed=bool(coverage and paired.date.nunique()>=max(100,8*horizon)
                 and ci["ci95"] is not None and ci["ci95"][1]<0
                 and b["log_loss"]<a["log_loss"] and b["brier"]<a["brier"])
@@ -160,7 +170,9 @@ def promote(registry,ledger,champion,challenger,start,end):
         raise ValueError("Wrong champion or review window already consumed")
     if pd.Timestamp(start).date().isoformat()<=max(old["holdout_end"],new["holdout_end"]):
         raise ValueError("Review window overlaps historical evaluation")
-    review=compare(ledger,champion,challenger,start,end)
+    if old.get("data_universe")!=new.get("data_universe"):
+        raise ValueError("Promotion requires the same declared symbol universe")
+    review=compare(ledger,champion,challenger,start,end,new.get("data_universe"))
     state["review_end"]=pd.Timestamp(end).date().isoformat()
     state["review"]=review
     if review["passed"]:

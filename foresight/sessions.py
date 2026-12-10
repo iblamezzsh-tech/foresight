@@ -47,3 +47,15 @@ def latest_completed(now=None):
     schedule = cal.schedule(start_date=now.date()-pd.Timedelta(days=15), end_date=now.date())
     completed = schedule.loc[schedule.market_close <= now]
     return pd.Timestamp(completed.index[-1]).normalize()
+
+def origin_window_open(origin, now=None):
+    """After the origin close but before the next session opens."""
+    now=pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if now.tzinfo is None:
+        raise ValueError("now must have timezone")
+    origin=pd.Timestamp(origin).normalize()
+    cal=mcal.get_calendar("NASDAQ")
+    schedule=cal.schedule(start_date=origin,end_date=origin+pd.Timedelta(days=15))
+    if len(schedule)<2 or pd.Timestamp(schedule.index[0]).normalize()!=origin:
+        return False
+    return bool(schedule.iloc[0].market_close<=now<schedule.iloc[1].market_open)

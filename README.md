@@ -1,4 +1,4 @@
-# Foresight 0.3 — Financial forecasting lab
+# Foresight 0.4 — Financial forecasting lab
 
 An independent CPU-friendly research pipeline for US equities. Estimates the probability that an adjusted close will rise over the next seven observed trading sessions. It is not a trading bot, and no predictive edge has been established.
 
@@ -27,7 +27,7 @@ Set SEC_USER_AGENT to a descriptive organization/contact email for EDGAR and ALP
 ## Design
 - Daily features use information available by the close; labels use the close seven rows ahead per symbol. A row must represent one actual exchange session; missing sessions must be corrected upstream.
 - Chronological holdout across all tickers, with training labels ending strictly before the first test date. No random split, no fitting preprocessors on test data. Exchange calendar validation rejects gaps within each ticker's observed history.
-- Prediction Core 0.3: nested chronological model selection, regime-aware ensemble, separate calibration, frozen evaluated models, four baselines, distribution forecasts and local prospective learning ledger. See [prediction methodology](docs/prediction-core.md).
+- Prediction Core 0.4: nested chronological model selection, regime-aware ensemble, separate calibration, frozen evaluated models, five baselines, distribution forecasts and local prospective learning ledger. See [prediction methodology](docs/prediction-core.md).
 - Prediction is close-to-close directional research, not a tradable return estimate. No commissions, slippage, execution simulator, calibration study, or survivorship-bias adjustment yet.
 - JSON output includes dataset date, features, training/test counts and metrics. Optional append-only forecast journal: --journal data/forecasts.jsonl. Do not treat old forecasts as live prices.
 - No external generative AI API or GPU required. Local registry, prospective evaluation and reviewed promotion are available; live deployment and scheduling are not enabled.
@@ -37,3 +37,5 @@ symbol,available_on,kind,value,source,event_id
 Kinds: news_sentiment ([-1,1]), revenue, net_income. Each row is a public release available from the specified date, not a fiscal period date. Use globally unique IDs per symbol/kind/source; duplicates with conflicting contents are rejected. The source field records provenance, not a guarantee of truth. Only event types and symbols represented in the input affect the features.
 
 Research only. No investment advice, no orders, no guaranteed accuracy.
+
+A fixed retrospective price-only benchmark is available in scripts/benchmark.py (see methodology). No trade execution and no established predictive edge. Use --holdout-start to reserve a new nonoverlapping historical evaluation window.

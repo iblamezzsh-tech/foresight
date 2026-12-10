@@ -20,7 +20,8 @@ FAMILIES = {"linear": RECIPES[:2], "boost": RECIPES[2:4], "trees": RECIPES[4:]}
 NEW_FEATURES = ["ret2", "ret40", "downside_vol20", "volume_z20", "drawdown60",
                 "trend20_60", "relative_ret60", "universe_breadth",
                 "universe_vol_ratio", "volatility_rank", "momentum_rank",
-                "return_skew20", "return_autocorr20", "log_dollar_volume"]
+                "return_skew20", "return_autocorr20", "horizon_up_rate60",
+                "horizon_return_mean60", "horizon_return_std60", "relative_volume_rank"]
 
 
 def panel(prices, events, horizon):
@@ -37,7 +38,15 @@ def panel(prices, events, horizon):
                            g.close.transform(lambda s: s.rolling(60).mean())-1)
     frame["return_skew20"] = g.ret1.transform(lambda s: s.rolling(20).skew())
     frame["return_autocorr20"] = g.ret1.transform(lambda s: s.rolling(20).corr(s.shift(1)))
-    frame["log_dollar_volume"] = np.log1p(frame.close*frame.volume)
+    # Avoid absolute adjusted-price levels: future corporate actions can
+    # retroactively rescale them. Use trailing returns and relative volume.
+    past_h = g.close.pct_change(horizon, fill_method=None)
+    past_up = (past_h > 0).astype(float).where(past_h.notna())
+    by_symbol = frame.symbol
+    frame["horizon_up_rate60"] = past_up.groupby(by_symbol).transform(
+        lambda x: (x.rolling(60, min_periods=30).sum()+5)/(x.rolling(60, min_periods=30).count()+10))
+    frame["horizon_return_mean60"] = past_h.groupby(by_symbol).transform(lambda x: x.rolling(60,min_periods=30).mean())
+    frame["horizon_return_std60"] = past_h.groupby(by_symbol).transform(lambda x: x.rolling(60,min_periods=30).std())
     frame["future_return"] = g.close.shift(-horizon)/frame.close-1
     dates = frame.groupby("date", sort=False)
     frame["relative_ret60"] = frame.ret60-dates.ret60.transform("median")
@@ -45,6 +54,7 @@ def panel(prices, events, horizon):
     frame["universe_vol_ratio"] = dates.vol_ratio.transform("median")
     frame["volatility_rank"] = dates.vol20.rank(pct=True)
     frame["momentum_rank"] = dates.ret20.rank(pct=True)
+    frame["relative_volume_rank"] = dates.volume_ratio.rank(pct=True)
     # Regime proxy uses contemporaneous cross-sectional information only.
     market_trend = dates.ret20.transform("median")
     high = frame.universe_vol_ratio > 1.25

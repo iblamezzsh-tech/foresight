@@ -17,7 +17,7 @@ from threadpoolctl import threadpool_limits
 
 from .core import EVENT_FEATURES, MARKET_FEATURES, features, metrics
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 SEED = 42
 EXTRA_FEATURES = [
     "ret10", "ret60", "vol5", "vol_ratio", "drawdown20",
@@ -240,7 +240,7 @@ def fingerprint(frame):
     return hashlib.sha256(values.astype("<u8", copy=False).tobytes()).hexdigest()
 
 
-def run_prediction(prices, events=None, horizon=7, registry=None, as_of=None):
+def run_prediction(prices, events=None, horizon=7, registry=None, as_of=None, holdout_start=None):
     from .engine import run
     with threadpool_limits(limits=1):
-        return run(prices, events, horizon, registry, as_of)
+        return run(prices, events, horizon, registry, as_of, holdout_start)
