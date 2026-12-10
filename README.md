@@ -62,3 +62,6 @@ A separate local snapshot warehouse, source adapters, integrity checks and obser
 ### Data Intelligence V2
 
 Record-level incremental revisions, publication/availability/receipt clocks, historical instrument membership, causal feature assembly and source reconciliation are documented in [Data Intelligence V2](docs/data-intelligence-v2.md). The frozen V0.9 model is not modified.
+
+## Advanced intelligence extensions
+Optional deep shadow expert, recorded-reward bandit, bounded local autonomous research cycle, and domain evidence reasoning (not AGI). See [advanced intelligence](docs/advanced-intelligence.md). Primary forecasts and approval policy are unchanged.
