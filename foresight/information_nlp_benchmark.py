@@ -20,7 +20,7 @@ from .information_semantics import canon,extract
 from .information_v2 import stamp
 
 LABELS=("reported","forecast","uncertain","negated")
-def benchmark(raw,cutoff):
+def benchmark(raw,cutoff,transformer_dir=None):
     if len(raw)>32*1024*1024:raise ValueError("Dataset too large")
     cut=stamp(cutoff)
     rows=[];seen=set()
@@ -56,16 +56,24 @@ def benchmark(raw,cutoff):
     def metrics(p):
         return {"balanced_accuracy":float(balanced_accuracy_score(test.label,p)),
                 "classification":classification_report(test.label,p,labels=list(LABELS),output_dict=True,zero_division=0)}
-    return {"status":"annotated_text_research_only","dataset_sha256":hashlib.sha256(raw).hexdigest(),
+    result={"status":"annotated_text_research_only","dataset_sha256":hashlib.sha256(raw).hexdigest(),
             "cutoff":cut.isoformat(),"train_rows":len(train),"test_rows":len(test),
             "train_events":int(train.event_id.nunique()),"test_events":int(test.event_id.nunique()),
             "learned":metrics(learned),"majority":metrics(majority),"lexical":metrics(lexical),
             "lexical_coverage":float(np.mean(np.asarray(lexical)!="abstain")),
             "independent_annotation_certification":"not_verified"}
+    if transformer_dir is not None:
+        from .information_transformer import predict
+        out=predict(transformer_dir,test.text.tolist(),cut)
+        labels=[r["label"] for r in out["predictions"]]
+        result["transformer"]={**metrics(labels),"coverage":float(np.mean(np.asarray(labels)!="abstain")),
+                               "checkpoint":out["checkpoint"],"threshold":out["threshold"]}
+    return result
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("dataset",type=Path);p.add_argument("--cutoff",required=True)
+    p.add_argument("--transformer-dir",type=Path)
     a=p.parse_args()
     if a.dataset.stat().st_size>32*1024*1024:raise ValueError("Dataset too large")
-    print(json.dumps(benchmark(a.dataset.read_bytes(),a.cutoff),indent=2,allow_nan=False))
+    print(json.dumps(benchmark(a.dataset.read_bytes(),a.cutoff,a.transformer_dir),indent=2,allow_nan=False))
 if __name__=="__main__":main()

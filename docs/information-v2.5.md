@@ -45,3 +45,24 @@ NLP data, source verification, calibrated prospective results, and model
 review. A deep transformer and causal market-impact model are not claimed.
 
 Archive export requires an internal read-only checksum and coverage-lineage audit (`python -m foresight.information_capture verify --db data/info.db`). This detects accidental or uncoordinated changes, not a malicious rewrite of the entire archive. Prospective review also enforces target-session market close and originally matched creation times.
+
+
+## Optional local transformer challenger
+
+The annotated NLP benchmark can evaluate a locally supplied sequence
+classifier with exactly the four claim-status labels. The checkpoint must
+include a file-hash manifest, config, tokenizer.json, single-file
+model.safetensors, explicit label order and declared training completion
+timestamp before the test split. The manifest is not proof of training
+provenance. Inference uses CPU only, no automatic network downloads,
+no custom remote code, and abstains on overlong or low-score inputs.
+Scores are not calibrated confidence and no output changes the primary
+or shadow forecast.
+
+    python -m foresight.information_nlp_benchmark data/annotated.jsonl --cutoff 2025-01-01T00:00:00Z --transformer-dir data/local-claim-model
+
+Torch and transformers are optional local dependencies; they are not added
+to base requirements or installed by CI. The manifest contract is unit-tested;
+actual inference requires a legitimate trained checkpoint and local runtime.
+No checkpoint, real gold dataset or trained deep model is supplied.
+Reference: https://huggingface.co/docs/transformers/model_doc/auto

@@ -29,7 +29,7 @@ NEGATED=r"\b(?:no|not|never|neither|without|cannot|den(?:y|ies|ied)|fail(?:s|ed)
 UNCERTAIN=r"\b(?:may|might|could|would|rumou?r(?:ed|s)?|reportedly|allegedly|unconfirmed|possible|potential|consider(?:s|ed|ing)?|if)\b"
 FORECAST=r"\b(?:expect(?:s|ed|ing)?|project(?:s|ed|ing)?|forecast(?:s|ed)?|guidance|outlook|anticipat(?:e[sd]?|ing))\b"
 REFERENCE=r"\b(?:estimates?|consensus|expectations?|forecast(?:s)?)\b"
-NUM=re.compile(r"(?<![\w.])([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|percent(?:age)? points?|basis points?|bps)\b|(?<![\w.])([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%)",re.I)
+NUM=re.compile(r"(?<![\w.])([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|percent(?:age)?(?: points?)?|basis points?|bps)\b|(?<![\w.])([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(%)",re.I)
 SPLIT=re.compile(r"(?<!\d)[.!?](?!\d)|[;\n]|[.!?]\s+(?=[A-Z])|\b(?:but|whereas|however|although)\b",re.I)
 CLAIM_COLUMNS=("claim_count","claim_reported_share","claim_forecast_share","claim_uncertain_share",
                "claim_negated_share","claim_ambiguous_share","claim_conflict_count",
