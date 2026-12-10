@@ -35,6 +35,7 @@ def main():
     m = subs.add_parser("market")
     m.add_argument("--symbols", nargs="+", required=True)
     m.add_argument("--context-symbols", nargs="*", default=[])
+    m.add_argument("--bars", action="store_true")
     m.add_argument("--start", required=True)
     m.add_argument("--end")
     m.add_argument("--out", required=True)
@@ -42,6 +43,11 @@ def main():
     s.add_argument("--symbol", required=True)
     s.add_argument("--cik", required=True, type=int)
     s.add_argument("--out", required=True)
+    filings = subs.add_parser("filings")
+    filings.add_argument("--symbol",required=True)
+    filings.add_argument("--cik",required=True,type=int)
+    filings.add_argument("--start",required=True)
+    filings.add_argument("--out",required=True)
     n = subs.add_parser("news")
     n.add_argument("--symbol", required=True)
     n.add_argument("--start", required=True)
@@ -93,16 +99,19 @@ def main():
             print("Synthetic data only:", args.out)
         elif args.command == "market":
             from .context import SUPPORTED, PREFIX
-            targets=market(args.symbols,args.start,args.end)
+            targets=market(args.symbols,args.start,args.end,bars=args.bars)
             if args.context_symbols:
                 if not set(s.upper() for s in args.context_symbols).issubset(SUPPORTED):
                     raise ValueError("Unsupported context symbol")
-                context=market(args.context_symbols,args.start,args.end)
+                context=market(args.context_symbols,args.start,args.end,bars=args.bars)
                 context["symbol"]=PREFIX+context.symbol
                 targets=pd.concat([targets,context],ignore_index=True)
             save_csv(targets,args.out)
         elif args.command == "sec":
             save_csv(sec(args.symbol, args.cik), args.out)
+        elif args.command == "filings":
+            from .events import collect_filings
+            save_csv(collect_filings(args.symbol,args.cik,args.start),args.out)
         elif args.command == "news":
             save_csv(news(args.symbol, args.start, args.end), args.out)
         elif args.command == "monitor":

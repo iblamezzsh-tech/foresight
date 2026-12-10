@@ -107,7 +107,10 @@ def fit_short_expert(train,cols):
     names=[c for c in cols if c in {"ret1","ret2","ret3","ret5","shock1","shock3",
            "vol3_20","reversal3_20","volume_pressure3","recent_up_fraction10",
            "vol20","volume_z20","relative_ret5","horizon_up_rate60"}
-           or c.startswith("ctx_") or c.startswith("relative_qqq_")]
+           or c.startswith(("ctx_","relative_qqq_","filing_"))
+           or c in {"overnight_gap","intraday_return","range_pct","close_location",
+                    "range_ratio5_20","gap_mean5","intraday_mean5","range_vol20",
+                    "gap_reversal","intraday_pressure3"}]
     names=[c for c in names if train[c].notna().mean()>=.5 and train[c].nunique()>1]
     if not names:
         return {"model":None,"features":[],"prior":float(train.target.mean())}

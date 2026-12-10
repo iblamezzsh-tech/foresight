@@ -43,3 +43,5 @@ A fixed retrospective price-only benchmark is available in scripts/benchmark.py 
 V0.5 adds development-only baseline-aware stacking, chronological calibration selection, volatility-scaled return intervals, and a new fixed 2025 benchmark. See docs/prediction-core.md. No established trading edge.
 
 V0.6 defaults to three trading sessions. Optional context ETFs can be collected with market --context-symbols QQQ SPY TLT HYG SMH. These are context only, not forecast targets. See docs/prediction-core.md for limits.
+
+**Current version: 0.7.0.** Default three trading sessions; optional `market --bars` for OHLC, `filings` for SEC metadata (requires real SEC contact), unified signed empirical return distribution with CRPS and tail risk. All predictions are research-only pending prospective validation. See [methodology](docs/prediction-core.md).

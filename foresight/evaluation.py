@@ -36,7 +36,7 @@ def decision_diagnostics(test,p,spread,bundle):
     for _,row in test.iterrows():
         s=support(bundle["profile"],row)
         ok=s["outlier_fraction"]<=.2 and not s["unexpected_missing"]
-        if bundle["event_features"]:
+        if bundle.get("financial_features",bundle["event_features"]):
             ok=ok and pd.notna(row.revenue) and pd.notna(row.net_income)
         supported.append(ok)
     mask=mask&np.asarray(supported,dtype=bool)

@@ -12,6 +12,8 @@ from sklearn.preprocessing import StandardScaler
 
 from .core import metrics
 from .context import split_context, add_context
+from .observations import add_bar_features
+from .events import add_filing_features
 from .prediction import before, dates_of, build_panel as legacy_panel, clipped, logit
 
 SEED = 42
@@ -70,8 +72,10 @@ def panel(prices, events, horizon):
     high = frame.universe_vol_ratio > 1.25
     frame["regime"] = np.select([high, market_trend > .02, market_trend < -.02],
                                 ["volatile", "uptrend", "downtrend"], default="range")
+    frame,bar_cols=add_bar_features(frame)
+    frame,filing_cols=add_filing_features(frame,events)
     frame,context_cols=add_context(frame,context)
-    return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + context_cols
+    return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + bar_cols + filing_cols + context_cols
 
 
 def estimator(name):

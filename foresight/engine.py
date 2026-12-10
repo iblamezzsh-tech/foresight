@@ -22,6 +22,8 @@ from .diagnostics import reference_profile, support, sensitivity, drift_report
 from .evaluation import conditional_metrics, decision_diagnostics, date_scores, probability_support
 from .stacking import fit_baselines, baseline_predictions, calibration_parts, fit_calibration_policy, fit_short_expert
 from .context import split_context, context_complete
+from .observations import validate_bars
+from .unified import fit_unified, forecast as unified_forecast, score as unified_score, fit_atoms
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -40,6 +42,7 @@ def normalize(prices, events, as_of):
     if not as_of and (p.date>latest).any():
         raise ValueError("Prices contain future or incomplete sessions")
     p=p.loc[p.date<=cutoff].sort_values(["symbol","date"]).reset_index(drop=True)
+    p=validate_bars(p)
     validate_sessions(p)
     e=events
     if e is not None and not e.empty:
@@ -117,11 +120,15 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     early_p,_=stacked_probability(intermediate,early)
     late_p,_=stacked_probability(intermediate,late)
     calibrator,calibration_policy,calibration_scores=fit_calibration_policy(early,late,early_p,late_p)
-    return_models,padding,base_q=fit_distribution(train,early,late,cols,horizon)
+    from .stacking import apply_calibration
+    early_cal=apply_calibration(early_p,calibrator,calibration_policy)
+    late_cal=apply_calibration(late_p,calibrator,calibration_policy)
+    unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
             "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"calibration_policy":calibration_policy,
-            "return_models":return_models,"interval_padding":padding,
+            "unified":unified,
+            "financial_features":bool(events is not None and not events.empty and events.kind.isin(["revenue","net_income"]).any()),
             "profile":reference_profile(train,cols),
             "event_features":bool(events is not None and not events.empty),
             "training_universe":sorted(train.symbol.unique()),
@@ -134,22 +141,24 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "holdout_start":test_start.date().isoformat(),
             "holdout_end":test.label_end.max().date().isoformat()}
     p,spread=probability(bundle,test)
-    q,mean=predict_distribution(bundle,test)
+    joint=unified_forecast(unified,test,p,horizon)
+    q,mean=joint["q"],joint["mean"]
     baseline=baseline_predictions(base_state,test)
     # Policy support is estimated on development calibration only, never the final holdout.
     policy_p,_=probability(bundle,late)
     bundle["probability_support"]=probability_support(late.target,policy_p)
     bundle["model_version_context"]="historical research; no trading signal"
     approved,score,scores,intervals=gate(test,p,baseline,horizon,True)
-    dist=distribution_metrics(test.future_return,q,mean)
-    from .distribution import reference_predictions
-    ref_q,ref_mean=reference_predictions(return_models,test,horizon)
-    base_dist=distribution_metrics(test.future_return,ref_q,ref_mean)
-    static_dist=distribution_metrics(test.future_return,np.tile(base_q,(len(test),1)),
-                                   np.full(len(test),train.future_return.mean()))
-    # Empirical interval performance must be adequate; thresholds are fixed,
-    # exploratory and conservative rather than optimized trading rules.
-    distribution_ok=dist["coverage90"]>=.85 and dist["interval_score"]<min(base_dist["interval_score"],static_dist["interval_score"])
+    dist=unified_score(unified,test,p,horizon)
+    # Coherent baseline distributions use training-only signed atoms and the
+    # historical baseline probability; no holdout calibration.
+    ref=fit_atoms(train,horizon,"scaled",False)
+    static=fit_atoms(train,horizon,"static",False)
+    base_dist=unified_score(ref,test,baseline["historical"],horizon)
+    static_dist=unified_score(static,test,baseline["historical"],horizon)
+    distribution_ok=(.85<=dist["coverage90"]<=.95 and
+                     dist["crps"]<min(base_dist["crps"],static_dist["crps"]) and
+                     dist["interval_score"]<min(base_dist["interval_score"],static_dist["interval_score"]))
     bundle["historical_evidence"]=bool(approved and registry is not None)
     bundle["distribution_evidence"]=bool(distribution_ok)
     bundle["prices_sha256"]=fingerprint(prices)
@@ -179,8 +188,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                           "calibration_rows":len(cal),"calibration_method":calibration_policy,"policy_selection_start":late.date.min().date().isoformat(),"policy_scores":calibration_scores},
                            "holdout_reliability":reliability(test.target,p)},
             "distribution":{"model":dist,"baseline":base_dist,"static_baseline":static_dist,"passed":bool(distribution_ok),
-                            "blend_weight":return_models["blend_weight"],
-                            "nominal_coverage":.9,"padding":padding},
+                            "unified_policy":{"mode":unified["mode"],"recent":unified["recent"],"multiplier":unified["multiplier"]},
+                            "selection":unified_audit,"nominal_coverage":.9},
             "evidence":{"passed":bool(approved),"reason":"historical_evidence_only" if approved else "no_robust_baseline_advantage",
                         "paired_brier":intervals,"familywise_alpha":.05,
                         "mean_model_disagreement":float(spread.mean())},
@@ -195,6 +204,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                                "pandas":pd.__version__,"numpy":np.__version__},
             "warnings":["Research only; no investment advice or established trading edge.",
                         "No refit on holdout labels: forecasts use the exact evaluated model.",
+                        "All forecasts are research-only until prospective validation is established; no approval from historical evidence alone.",
                         "Intervals are empirical; dependent market returns violate exchangeability.",
                         "Survivorship and vendor revisions require a point-in-time licensed dataset.",
                         "Source coverage, revisions, and current universe are not independently certified.",
@@ -220,7 +230,8 @@ def forecast_panel(bundle,data):
     if latest_date<=pd.Timestamp(bundle["calibrated_until"]):
         raise ValueError("Cannot forecast before model calibration labels mature")
     p,spread=probability(bundle,latest)
-    q,mean=predict_distribution(bundle,latest)
+    joint=unified_forecast(bundle["unified"],latest,p,bundle["horizon"])
+    q,mean=joint["q"],joint["mean"]
     end=target_session(latest_date,bundle["horizon"]).date().isoformat()
     stale=latest_date<latest_completed()
     recent_dates=dates_of(data)[-20:]
@@ -229,7 +240,7 @@ def forecast_panel(bundle,data):
     changed_universe=set(latest.symbol)!=set(bundle.get("data_universe",latest.symbol))
     out=[]
     for i,(_,row) in enumerate(latest.iterrows()):
-        reasons=[]
+        reasons=["prospective_validation_required"]
         if not bundle["historical_evidence"]: reasons.append("no_robust_historical_advantage")
         if not bundle["distribution_evidence"]: reasons.append("distribution_not_validated")
         if bundle["synthetic"]: reasons.append("synthetic_training")
@@ -246,11 +257,12 @@ def forecast_panel(bundle,data):
             reasons.append("weak_empirical_probability_support")
         s=support(bundle["profile"],row)
         if s["outlier_fraction"]>.2 or s["unexpected_missing"]: reasons.append("outside_training_support")
-        if bundle["event_features"] and (pd.isna(row.revenue) or pd.isna(row.net_income)):
+        if bundle["financial_features"] and (pd.isna(row.revenue) or pd.isna(row.net_income)):
             reasons.append("incomplete_financial_features")
         out.append({"symbol":row.symbol,"as_of":latest_date.date().isoformat(),"target_session":end,
                     "reference_close":float(row.close),"p_up":float(p[i]),"p_not_up":float(1-p[i]),
                     "expected_return":float(mean[i]),"median_return":float(q[i,1]),
+                    "p_loss_3pct":float(joint["p_loss_3pct"][i]),"p_gain_3pct":float(joint["p_gain_3pct"][i]),
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
                     "development_probability_bin":empirical,

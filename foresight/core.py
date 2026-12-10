@@ -10,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 
 PRICE_COLS = ["date", "symbol", "close", "volume"]
 EVENT_COLS = ["symbol", "available_on", "kind", "value", "source", "event_id"]
-KINDS = {"news_sentiment", "revenue", "net_income"}
+KINDS = {"news_sentiment", "revenue", "net_income", "filing_8k", "filing_periodic", "filing_insider", "filing_ownership"}
 MARKET_FEATURES = ["ret1", "ret5", "ret20", "vol20", "ma_ratio", "volume_ratio"]
 EVENT_FEATURES = ["news_mean7", "news_count7", "revenue", "net_income", "margin"]
 
@@ -19,7 +19,8 @@ def read_prices(path):
     df = pd.read_csv(path)
     if not set(PRICE_COLS).issubset(df.columns):
         raise ValueError(f"Required columns: {PRICE_COLS}")
-    df = df[PRICE_COLS].copy()
+    from .observations import OHLC, validate_bars
+    df = df[PRICE_COLS + [c for c in OHLC if c in df]].copy()
     df["date"] = pd.to_datetime(df["date"], format="%Y-%m-%d", errors="raise")
     if df["symbol"].isna().any() or df["date"].isna().any():
         raise ValueError("Missing symbol or date")
@@ -32,7 +33,7 @@ def read_prices(path):
         raise ValueError("Invalid price values or duplicate sessions")
     if df.empty or (df.date.dt.dayofweek >= 5).any():
         raise ValueError("Empty prices or weekend sessions")
-    return df.sort_values(["symbol", "date"]).reset_index(drop=True)
+    return validate_bars(df).sort_values(["symbol", "date"]).reset_index(drop=True)
 
 
 def read_events(paths):

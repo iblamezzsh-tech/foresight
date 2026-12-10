@@ -16,7 +16,7 @@ def save_csv(df, out):
     df.to_csv(path, index=False)
 
 
-def market(symbols, start, end=None):
+def market(symbols, start, end=None, bars=False):
     import yfinance as yf
     chunks = []
     for symbol in sorted(set(s.upper() for s in symbols)):
@@ -28,10 +28,14 @@ def market(symbols, start, end=None):
                                           auto_adjust=True, raise_errors=True)
         if data.empty:
             raise RuntimeError(f"No prices returned for {symbol}")
-        chunks.append(pd.DataFrame({"date": data.index.strftime("%Y-%m-%d"),
-                                   "symbol": symbol, "close": data.Close.to_numpy(),
-                                   "volume": data.Volume.to_numpy()}))
-    return pd.concat(chunks, ignore_index=True)[PRICE_COLS]
+        frame=pd.DataFrame({"date": data.index.strftime("%Y-%m-%d"),
+                            "symbol": symbol, "close": data.Close.to_numpy(),
+                            "volume": data.Volume.to_numpy()})
+        if bars:
+            for col in ("open","high","low"):
+                frame[col]=data[col.title()].to_numpy()
+        chunks.append(frame)
+    return pd.concat(chunks, ignore_index=True)
 
 
 def sec(symbol, cik):
