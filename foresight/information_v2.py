@@ -22,8 +22,9 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 from .stacking import date_weights
+from .information_graph import GRAPH_COLUMNS, build as build_graph, latest_versions
 
-VERSION = "information-v2.3"
+VERSION = "information-v2.4"
 NAME = "information_v2"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 50_000
@@ -65,7 +66,7 @@ COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreem
            "negative_share", "negation_share", "fresh_share", "filing_share",
            "mean_age_hours"] + ["tag_" + k for k in EVENTS] + [
                x for k in METRICS for x in ("surprise_" + k, "known_" + k)] + [
-               x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)]
+               x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)] + list(GRAPH_COLUMNS)
 
 def stamp(value):
     if not isinstance(value, (str, pd.Timestamp)) and not hasattr(value, "tzinfo"):
@@ -155,7 +156,13 @@ def parse(record):
             if estimate_at >= published:
                 raise ValueError("Estimate must precede release")
         facts.append((key, actual, estimate, estimate_at))
+    publisher = field(record, "publisher") if "publisher" in record else source
+    document_key = field(record, "document_key") if "document_key" in record else ident
+    related = record.get("related_symbols", [])
+    if not isinstance(related,list) or len(related)>32 or any(not isinstance(s,str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}",s) for s in related):
+        raise ValueError("Invalid related symbols")
     return dict(symbol=symbol, source=source, source_group=group, event_id=event,
+                publisher=publisher, document_key=document_key, related_symbols=tuple(sorted(set(related))),
                 id=ident, url=url, published=published, observed=observed,
                 text=text, kind=kind, facts=tuple(sorted(facts)))
 
@@ -190,6 +197,8 @@ def evidence_summary(rows, cutoff):
               and earliest < r["published"] <= cutoff]
     if not active:
         return None
+    active,revisions = latest_versions(active)
+    graph=build_graph(active)["features"]
     active.sort(key=lambda r: (r["observed"], r["source"], r["id"]))
     events = defaultdict(list)
     for r in active:
@@ -267,7 +276,7 @@ def evidence_summary(rows, cutoff):
     for k in RATIOS:
         f["ratio_known_"+k] = int(bool(ratios[k]))
         f["ratio_"+k] = float(np.mean(ratios[k])) if ratios[k] else 0.
-    return {**f, "text": "\n".join(texts), "evidence_count": len(active)}
+    return {**f, **graph, "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
 
 def panel(records, keys):
     """Join on symbol and exchange close, never a future observed snapshot."""
@@ -310,21 +319,39 @@ def fit_base(frame):
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
     x = hstack([csr_matrix(scaler.fit_transform(frame[COLUMNS])),
                 word.fit_transform(texts), char.fit_transform(texts)], format="csr")
-    model = LogisticRegression(C=.03, max_iter=1000, random_state=42)
-    model.fit(x, frame.target.astype(int), sample_weight=date_weights(frame)*len(frame))
-    return {"version": VERSION, "word": word, "char": char, "scaler": scaler, "model": model}
+    numeric=csr_matrix(scaler.transform(frame[COLUMNS]))
+    text=hstack([word.transform(texts),char.transform(texts)],format="csr")
+    from sklearn.decomposition import TruncatedSVD
+    n=min(32,text.shape[1]-1,text.shape[0]-1)
+    latent=TruncatedSVD(n_components=n,random_state=42) if n>=2 else None
+    matrices={"joint":x,"structured":numeric,"text":text}
+    if latent is not None:
+        matrices["latent_joint"]=hstack([numeric,csr_matrix(latent.fit_transform(text))],format="csr")
+    models={}
+    for name,matrix in matrices.items():
+        model=LogisticRegression(C=.03,max_iter=1000,random_state=42)
+        model.fit(matrix,frame.target.astype(int),sample_weight=date_weights(frame)*len(frame))
+        models[name]=model
+    return {"version":VERSION,"word":word,"char":char,"scaler":scaler,"models":models,
+            "latent":latent,"variant":"joint"}
 
-def predict_base(state, frame):
+def predict_variants(state, frame):
     if state["version"] != VERSION:
         raise ValueError("Unsupported information model version")
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
-    x = hstack([csr_matrix(state["scaler"].transform(frame[COLUMNS])),
-                state["word"].transform(texts), state["char"].transform(texts)], format="csr")
-    return state["model"].predict_proba(x)[:, 1]
+    numeric=csr_matrix(state["scaler"].transform(frame[COLUMNS]))
+    text=hstack([state["word"].transform(texts),state["char"].transform(texts)],format="csr")
+    matrices={"joint":hstack([numeric,text],format="csr"),"structured":numeric,"text":text}
+    if state["latent"] is not None:
+        matrices["latent_joint"]=hstack([numeric,csr_matrix(state["latent"].transform(text))],format="csr")
+    return {name:model.predict_proba(matrices[name])[:,1] for name,model in state["models"].items()}
+
+def predict_base(state,frame):
+    return predict_variants(state,frame)[state["variant"]]
 
 def fit(frame):
     from .information_validation import fit_policy
-    state = fit_policy(frame, fit_base, predict_base)
+    state = fit_policy(frame, fit_base, predict_variants)
     if state is not None:
         return state
     state = fit_base(frame)
@@ -342,13 +369,20 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--cutoff", required=True)
+    parser.add_argument("--graph",action="store_true")
     args = parser.parse_args()
     rows = load_bytes(args.input.read_bytes())
-    result = evidence_summary([r for r in rows if r["symbol"] == args.symbol.upper()], args.cutoff)
+    selected=[r for r in rows if r["symbol"] == args.symbol.upper()]
+    result = evidence_summary(selected,args.cutoff)
+    graph=None
+    if args.graph:
+        cut=stamp(args.cutoff); start=cut-pd.Timedelta(hours=LOOKBACK_HOURS)
+        active=[r for r in selected if start<r["published"]<=r["observed"]<=cut]
+        graph=build_graph(latest_versions(active)[0])
     if result:
         result.pop("text")
     print(json.dumps({"version": VERSION, "status": "research_only",
-                      "summary": result}, indent=2, allow_nan=False))
+                      "summary": result,"graph":graph}, indent=2, allow_nan=False))
 
 if __name__ == "__main__":
     main()

@@ -71,6 +71,7 @@ def append(path, symbol, source, observed_at, records, status):
                 raise ValueError("Capture identity mismatch")
             row["observed_at"] = observed
             provider_id = row["id"]
+            row["document_key"] = provider_id
             # Changes in original source content become explicit new revisions.
             stable = {k:v for k,v in row.items() if k != "observed_at"}
             revision = digest(stable)
@@ -142,6 +143,7 @@ def yahoo_records(symbol, articles, aliases, now):
             url = (c.get("canonicalUrl") or c.get("clickThroughUrl") or {})["url"]
             publisher = c["provider"]["displayName"]
             ident = str(article.get("id") or digest(url))
+            if len(ident)>256:ident=digest(ident)
             # Unknown publisher independence is not assumed.
             row = dict(schema=1,id=ident,symbol=symbol,event_id="news:"+digest(info.normalized(title)),
                        source="yahoo",source_group="unverified-news",url=url,

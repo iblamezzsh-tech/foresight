@@ -7,7 +7,7 @@ from .prediction import clipped, logit
 
 MIN_CAL_DATES=25
 
-def fit_policy(frame, fit_base, predict_base):
+def fit_policy(frame, fit_base, predict_variants):
     """Three chronological blocks with labels ending before each next block.
 
     If data is too short, preserve a clearly marked uncalibrated research
@@ -27,18 +27,24 @@ def fit_policy(frame, fit_base, predict_base):
     base=fit_base(tr)
     if base is None:
         return None
-    pc=predict_base(base,cal)
-    pd=predict_base(base,dev)
+    pc=predict_variants(base,cal)
+    pd=predict_variants(base,dev)
     w=date_weights(cal)
-    calibrator=LogisticRegression(C=.1,max_iter=1000,random_state=42)
-    calibrator.fit(logit(pc),cal.target.astype(int),sample_weight=w*len(cal))
-    calibrated=clipped(calibrator.predict_proba(logit(pd))[:,1])
-    options={"identity":pd,"sigmoid":calibrated,
-             "half_sigmoid":.5*(pd+calibrated),"neutral_shrink":.5*pd+.25}
     wd=date_weights(dev)
-    losses={k:weighted_loss(dev.target.to_numpy(),v,wd) for k,v in options.items()}
-    choice=min(losses,key=lambda k:(losses[k]+(.001 if k!="identity" else 0),k))
-    return {**base,"calibrator":calibrator,"calibration_method":choice,
+    calibrators={}
+    losses={}
+    for variant in sorted(pc):
+        calibrator=LogisticRegression(C=.1,max_iter=1000,random_state=42)
+        calibrator.fit(logit(pc[variant]),cal.target.astype(int),sample_weight=w*len(cal))
+        calibrators[variant]=calibrator
+        raw=pd[variant]
+        calibrated=clipped(calibrator.predict_proba(logit(raw))[:,1])
+        options={"identity":raw,"sigmoid":calibrated,
+                 "half_sigmoid":.5*(raw+calibrated),"neutral_shrink":.5*raw+.25}
+        losses.update({variant+":"+k:weighted_loss(dev.target.to_numpy(),v,wd) for k,v in options.items()})
+    choice=min(losses,key=lambda k:(losses[k]+(.001 if not k.endswith(":identity") else 0),k))
+    variant,method=choice.split(":")
+    return {**base,"variant":variant,"calibrator":calibrators[variant],"calibration_method":method,
             "calibration_status":"chronological_selection",
             "calibration_details":{"fit_dates":int(tr.date.nunique()),
                 "calibration_dates":int(cal.date.nunique()),"selection_dates":int(dev.date.nunique()),

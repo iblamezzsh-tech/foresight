@@ -66,3 +66,7 @@ successful CI does not establish predictive edge or automatic promotion.
 ## Local real-source capture (V2.3)
 
 See [capture and validation](information-capture.md). The collector is opt-in and stores first-seen revisions and coverage in a local SQLite database. It never backdates observed_at. No provider access or coverage is certified by fixture tests.
+
+## V2.4: graph and ablation
+
+The bounded evidence graph connects observed documents, events, source lineages, entities and structured claims. Optional related_symbols are caller assertions. Lexical-overlap edges are hypotheses, not causal links. The model uses graph summary features and retains latest observed document revisions at each cutoff. Four candidates (structured, text, joint and training-only truncated-SVD latent joint) are compared on the internal selection block, including calibration mappings. No transformer or verified causal intelligence is claimed. Use --graph on the information summary CLI to inspect evidence relationships.

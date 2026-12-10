@@ -22,6 +22,8 @@ class ValidationTests(unittest.TestCase):
         p=info.predict(state,frame.iloc[-10:])
         self.assertTrue(np.isfinite(p).all())
         self.assertGreater(p[2],p[0])
+        self.assertIn(state["variant"],{"joint","structured","text","latent_joint"})
+        self.assertIn("joint:identity",details["selection_log_loss"])
         self.assertEqual(info.fit(frame.iloc[:240])["calibration_status"],"insufficient_independent_blocks")
 
     def test_reliability_edges(self):
