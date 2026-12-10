@@ -23,3 +23,5 @@ No real-world 9/10 score is certified. Licensed observed data, human gold
 labels, live capture, and independent prospective comparison remain gates.
 
 V2.6 excludes the old per-metric surprise columns from new fitted models and uses strict first-release per-metric estimates. A read-only `python -m foresight.information_event_study --information data/research/information.jsonl --prices data/prices.csv --market CTX:QQQ --cutoff ISO_TIMESTAMP` estimates market-adjusted reactions versus prior non-event windows. It uses only matured sessions and reports descriptive block intervals; it is not causal evidence, nor are price vintages independently certified.
+
+First-release checks also consult earlier observed event identities outside the 72-hour current-document window (bounded by the 180-day panel history). This still cannot establish a complete historical source vintage. The nonlinear candidate and V2.5 feature compatibility have explicit regression tests.

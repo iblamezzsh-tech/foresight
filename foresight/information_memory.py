@@ -98,13 +98,14 @@ def financial_growth(rows):
         result["memory_growth_known_"+metric]=1
     return result
 
-def consensus(rows,groups):
+def consensus(rows,groups,first_seen=None):
     """Estimate must predate the earliest observed publication of a story.
 
     Avoid claiming surprise from a consensus attached after the initial
     release. Numeric conflicts are suppressed rather than averaged.
     """
     early=late=0;surprises=[];by_metric=defaultdict(list)
+    first_seen=first_seen or {}
     # Merge only supplied event identities and conservative near-copy groups.
     # Never infer independent editorial lineage from clustering.
     parent=list(range(len(rows)))
@@ -124,7 +125,7 @@ def consensus(rows,groups):
     merged=defaultdict(list)
     for i,r in enumerate(rows):merged[root(i)].append(r)
     for documents in merged.values():
-        first=min(r["published"] for r in documents)
+        first=min(min(r["published"],first_seen.get((r["symbol"],r["event_id"]),r["published"])) for r in documents)
         facts=defaultdict(list);units=defaultdict(set)
         for r in documents:
             for key,a,e,t in r["facts"]:
@@ -156,6 +157,13 @@ def summarize(active,history,cutoff):
                   memory_age_hours=float((cutoff-min(r["observed"] for r in old)).total_seconds()/3600) if old else 0.,
                   memory_known=int(bool(old)),unique_story_count=len(groups),
                   near_copy_count=len(active)-len(groups),cluster_truncated=truncated)
-    features.update(consensus(active,groups))
+    # Old revisions retain the first observed publication of a supplied event.
+    # Future observations never enter the event identity map.
+    first_seen={}
+    for r in history:
+        if r["observed"]<=cutoff and r["published"]<=cutoff:
+            key=(r["symbol"],r["event_id"])
+            first_seen[key]=min(first_seen.get(key,r["published"]),r["published"])
+    features.update(consensus(active,groups,first_seen))
     features.update(financial_growth(old))
     return features

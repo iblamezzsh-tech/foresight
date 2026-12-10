@@ -33,6 +33,42 @@ class MemoryTests(unittest.TestCase):
         self.assertNotIn("surprise_revenue",info.MODEL_COLUMNS)
         self.assertIn("early_surprise_revenue",info.MODEL_COLUMNS)
 
+    def test_initial_event_outside_short_window(self):
+        a=row(event_id="e",published_at="2024-06-24T15:00:00Z",observed_at="2024-06-24T15:01:00Z")
+        b=row("b",event_id="e",facts=[dict(metric="revenue",period="2024Q2",unit="USD",actual=120,
+                estimate=100,estimate_observed_at="2024-07-01T15:00:00Z")])
+        s=info.evidence_summary([a,b],"2024-07-02T20:00:00Z")
+        self.assertEqual(s["early_known_revenue"],0)
+        self.assertEqual(s["late_consensus_count"],1)
+
+    def test_nonlinear_candidate_and_legacy_feature_contract(self):
+        import numpy as np
+        rows=[]
+        for i,d in enumerate(pd.date_range("2020-01-01",periods=180)):
+            for j,s in enumerate(("X","Y","Z")):
+                y=(i+j)%2
+                values={c:0. for c in info.COLUMNS}
+                values.update(date=d,symbol=s,target=y,text="revenue beats" if y else "revenue misses",
+                              early_surprise_revenue=float(y))
+                rows.append(values)
+        frame=pd.DataFrame(rows)
+        state=info.fit_base(frame)
+        variants=info.predict_variants(state,frame.iloc[:6])
+        self.assertIn("nonlinear_structured",variants)
+        self.assertTrue(np.isfinite(variants["nonlinear_structured"]).all())
+        # Legacy V2.5 artifacts use their original scaler columns. New
+        # features are present in panel output but not injected into old models.
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import LogisticRegression
+        from scipy.sparse import csr_matrix
+        scaler=StandardScaler()
+        values=csr_matrix(scaler.fit_transform(frame[list(info.LEGACY_COLUMNS)]))
+        model=LogisticRegression().fit(values,frame.target)
+        legacy={**state,"version":info.LEGACY_VERSION,"scaler":scaler,
+                "models":{"structured":model},"variant":"structured","nonlinear":None}
+        expected=model.predict_proba(values[:6])[:,1]
+        np.testing.assert_allclose(info.predict_base(legacy,frame.iloc[:6]),expected)
+
     def test_fiscal_memory_and_future_revision(self):
         a=row("old",kind="filing",published_at="2024-04-01T14:00:00Z",observed_at="2024-04-01T14:01:00Z",
               facts=[dict(metric="revenue",period="2024-01-01/2024-03-31",unit="USD",actual=100)])
