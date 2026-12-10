@@ -7,7 +7,6 @@ import platform
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.calibration import calibration_curve
 from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -18,7 +17,7 @@ from threadpoolctl import threadpool_limits
 
 from .core import EVENT_FEATURES, MARKET_FEATURES, features, metrics
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 SEED = 42
 EXTRA_FEATURES = [
     "ret10", "ret60", "vol5", "vol_ratio", "drawdown20",
@@ -196,7 +195,7 @@ def reliability(y, p):
     return out
 
 
-def paired_block_ci(test, p, baseline, horizon, replicates=500):
+def paired_block_ci(test, p, baseline, horizon, replicates=1000, alpha=0.05):
     """Approximate paired Brier loss difference CI, resampling whole date blocks.
 
     Equal weight per date for the inference statistic; all symbols on a date
@@ -219,7 +218,7 @@ def paired_block_ci(test, p, baseline, horizon, replicates=500):
         starts = rng.integers(0, n-block+1, size=int(np.ceil(n/block)))
         ids = (starts[:, None] + np.arange(block)).ravel()[:n]
         samples.append(float(values[ids].mean()))
-    result["ci95"] = np.quantile(samples, [0.025, 0.975]).tolist()
+    result["ci95"] = np.quantile(samples, [alpha/2, 1-alpha/2]).tolist()
     return result
 
 
@@ -241,100 +240,7 @@ def fingerprint(frame):
     return hashlib.sha256(values.astype("<u8", copy=False).tobytes()).hexdigest()
 
 
-def run_prediction(prices, events=None, horizon=7):
+def run_prediction(prices, events=None, horizon=7, registry=None, as_of=None):
+    from .engine import run
     with threadpool_limits(limits=1):
-        return _run(prices, events, horizon)
-
-
-def _run(prices, events, horizon):
-    panel, cols = build_panel(prices, events, horizon)
-    eligible = panel.dropna(subset=["ret60", "vol20", "target", "label_end"]).copy()
-    dates = dates_of(eligible)
-    if len(dates) < MIN_DATES:
-        raise ValueError(f"Need at least {MIN_DATES} labeled dates after feature warmup")
-    # Last 20% is a frozen holdout. Purge the development boundary by label maturity.
-    holdout_start = dates[int(len(dates)*0.8)]
-    dev = before(eligible, holdout_start)
-    test = eligible.loc[eligible.date >= holdout_start]
-    # The entire model selection block ends before the separate calibration block.
-    dev_dates = dates_of(dev)
-    selection_cutoff = dev_dates[int(len(dev_dates)*0.75)]
-    selection = before(dev, selection_cutoff)
-    weights, selection_scores = walk_forward(selection, cols)
-    fitted, calibrator, prior, fit_info = fit_calibrated(dev, cols, weights)
-    p, disagreement = estimate(fitted, calibrator, test, cols, weights)
-    historical = np.full(len(test), prior)
-    neutral = np.full(len(test), 0.5)
-    # Simple per-ticker prevalence shrunk toward pooled prevalence, fit on the
-    # exact early base-training block. No test outcomes used.
-    base_train = before(dev, pd.Timestamp(fit_info["calibration_start"]))
-    stats = base_train.groupby("symbol").target.agg(["sum", "count"])
-    ticker_prior = (stats["sum"] + 30*prior) / (stats["count"] + 30)
-    ticker = test.symbol.map(ticker_prior).fillna(prior).to_numpy()
-    baselines = {"historical": evaluate(test.target, historical),
-                 "neutral": evaluate(test.target, neutral),
-                 "ticker_prior": evaluate(test.target, ticker)}
-    model_score = evaluate(test.target, p)
-    ci = paired_block_ci(test, p, ticker, horizon)
-    approved, reason = evidence_gate(model_score, baselines, ci, calibrator is not None)
-    scored = test[["date", "symbol", "target"]].copy()
-    scored["p"] = p
-    by_symbol = {s: {"rows": len(part), **evaluate(part.target, part.p)}
-                 for s, part in scored.groupby("symbol")}
-    # Latest forecast is a new fit with the already selected architecture. It
-    # may use matured holdout labels; the reported holdout scores above remain
-    # exclusively from the frozen historical model.
-    latest_date = panel.date.max()
-    matured = before(eligible, latest_date)
-    live_fit, live_cal, _, live_info = fit_calibrated(matured, cols, weights)
-    latest = panel.loc[panel.date == latest_date].dropna(subset=["ret60", "vol20"])
-    if latest.empty:
-        raise ValueError("No current observations with enough history")
-    live_p, live_disagreement = estimate(live_fit, live_cal, latest, cols, weights)
-    forecasts = []
-    for row, prob, spread in zip(latest.itertuples(), live_p, live_disagreement):
-        abstain = []
-        if not approved:
-            abstain.append(reason)
-        if live_cal is None:
-            abstain.append("latest_calibration_not_established")
-        if spread > 0.20:
-            abstain.append("model_disagreement")
-        if abs(prob-0.5) < 0.05:
-            abstain.append("near_neutral_probability")
-        if events is not None and not events.empty and (
-                pd.isna(row.revenue) or pd.isna(row.net_income) or pd.isna(row.news_mean7)):
-            abstain.append("incomplete_event_features")
-        forecasts.append({"symbol": row.symbol, "as_of": row.date.date().isoformat(),
-                          "reference_close": float(row.close), "p_up": float(prob),
-                          "p_not_up": float(1-prob), "model_disagreement": float(spread),
-                          "status": "abstain" if abstain else "research_signal",
-                          "abstention_reasons": abstain})
-    return {
-        "version": VERSION, "horizon_sessions": horizon,
-        "target": "strictly positive adjusted close-to-close return",
-        "features": cols, "holdout_start": holdout_start.date().isoformat(),
-        "train_rows": len(dev), "test_rows": len(test),
-        "final_train_rows": len(matured),
-        "metrics": {"model": model_score, "baseline": baselines["historical"],
-                    "baselines": baselines},
-        "selection": {"weights": weights, "walk_forward_scores": selection_scores,
-                      "selection_end": dates_of(selection)[-1].date().isoformat()},
-        "calibration": {"historical": fit_info, "latest": live_info,
-                        "holdout_reliability": reliability(test.target, p)},
-        "evidence": {"passed": approved, "reason": reason, "paired_brier": ci,
-                     "mean_model_disagreement": float(disagreement.mean())},
-        "holdout_by_symbol": by_symbol,
-        "reproducibility": {"seed": SEED, "prices_sha256": fingerprint(prices),
-                            "events_sha256": fingerprint(events) if events is not None else None,
-                            "python": platform.python_version(), "sklearn": sklearn.__version__,
-                            "pandas": pd.__version__, "numpy": np.__version__},
-        "forecast_as_of": latest_date.date().isoformat(),
-        "forecasts": forecasts,
-        "excluded_stale_symbols": sorted(set(panel.symbol) - set(latest.symbol)),
-        "warnings": ["Research only; no validated tradable edge or execution simulation.",
-                     "Block bootstrap is approximate; repeated holdout use invalidates inference.",
-                     "Model disagreement is not a confidence interval.",
-                     "Verify exchange-session completeness, data licensing and source freshness.",
-                     "Optional event features may have incomplete coverage or external sentiment.",
-                     "Live refit is not itself the frozen historical test model."]}
+        return run(prices, events, horizon, registry, as_of)

@@ -1,0 +1,179 @@
+"""Append-only prospective evaluation; no real-money or order execution."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .sessions import latest_completed, target_session, validate_sessions
+from .prediction import paired_block_ci, evaluate
+from .registry import load
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS forecasts(
+ model_id TEXT NOT NULL, symbol TEXT NOT NULL, origin TEXT NOT NULL, target TEXT NOT NULL,
+ horizon INTEGER NOT NULL, created_at TEXT NOT NULL, p REAL NOT NULL CHECK(p BETWEEN 0 AND 1),
+ reference_close REAL NOT NULL CHECK(reference_close>0), status TEXT NOT NULL,
+ PRIMARY KEY(model_id,symbol,origin,horizon)
+);
+CREATE TABLE IF NOT EXISTS outcomes(
+ model_id TEXT NOT NULL, symbol TEXT NOT NULL, origin TEXT NOT NULL, horizon INTEGER NOT NULL,
+ settled_at TEXT NOT NULL, actual_return REAL NOT NULL,
+ PRIMARY KEY(model_id,symbol,origin,horizon),
+ FOREIGN KEY(model_id,symbol,origin,horizon) REFERENCES forecasts(model_id,symbol,origin,horizon)
+);
+CREATE TRIGGER IF NOT EXISTS immutable_f_update BEFORE UPDATE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_f_delete BEFORE DELETE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_o_update BEFORE UPDATE ON outcomes BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_o_delete BEFORE DELETE ON outcomes BEGIN SELECT RAISE(ABORT,'immutable'); END;
+"""
+
+def connect(path):
+    path=Path(path); path.parent.mkdir(parents=True,exist_ok=True)
+    db=sqlite3.connect(path,timeout=20)
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript(SCHEMA)
+    return db
+
+def record(path,report,bundle):
+    if bundle["synthetic"]:
+        raise ValueError("Synthetic models cannot enter prospective evaluation")
+    latest=latest_completed().date().isoformat()
+    if report["forecast_as_of"]!=latest:
+        raise ValueError("Only latest completed market session can enter prospective ledger")
+    if bundle["holdout_end"]>=latest:
+        raise ValueError("Prospective origin must be after the evaluated holdout")
+    now=datetime.now(timezone.utc).isoformat()
+    db=connect(path)
+    inserted=0
+    try:
+        with db:
+            for f in report["forecasts"]:
+                target=target_session(f["as_of"],bundle["horizon"]).date().isoformat()
+                if target!=f["target_session"] or f["as_of"]!=latest:
+                    raise ValueError("Invalid forecast horizon or origin")
+                key=(bundle["model_id"],f["symbol"],latest,bundle["horizon"])
+                previous=db.execute("SELECT p,reference_close,target,status FROM forecasts WHERE model_id=? AND symbol=? AND origin=? AND horizon=?",key).fetchone()
+                current=(f["p_up"],f["reference_close"],target,f["status"])
+                if previous is not None:
+                    if previous!=current:
+                        raise ValueError("Attempted revision of immutable forecast")
+                    continue
+                db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)",
+                    (key[0],key[1],key[2],target,key[3],now,current[0],current[1],current[3]))
+                inserted+=1
+    finally:
+        db.close()
+    return {"inserted":inserted,"origin":latest}
+
+def settle(path,prices):
+    validate_sessions(prices)
+    current=latest_completed()
+    lookup=prices.set_index(["symbol","date"]).close
+    db=connect(path); settled=0; revisions=0; missing=0
+    try:
+        with db:
+            rows=db.execute("""SELECT f.model_id,f.symbol,f.origin,f.target,f.horizon,f.reference_close
+              FROM forecasts f LEFT JOIN outcomes o USING(model_id,symbol,origin,horizon)
+              WHERE o.model_id IS NULL AND f.target<=?""",(current.date().isoformat(),)).fetchall()
+            for mid,symbol,origin,target,horizon,ref in rows:
+                a=(symbol,pd.Timestamp(origin)); b=(symbol,pd.Timestamp(target))
+                if a not in lookup.index or b not in lookup.index:
+                    missing+=1; continue
+                observed=float(lookup.loc[a])
+                # Historical adjusted prices may be revised. Do not silently
+                # mix scales or manufacture a return when origin data changed.
+                if not np.isclose(observed,ref,rtol=1e-6,atol=1e-8):
+                    revisions+=1; continue
+                actual=float(lookup.loc[b]/ref-1)
+                db.execute("INSERT INTO outcomes VALUES(?,?,?,?,?,?)",
+                           (mid,symbol,origin,horizon,datetime.now(timezone.utc).isoformat(),actual))
+                settled+=1
+    finally:
+        db.close()
+    return {"settled":settled,"missing_prices":missing,"origin_price_revisions":revisions}
+
+def compare(path,champion,challenger,start,end):
+    if champion==challenger or pd.Timestamp(start)>pd.Timestamp(end):
+        raise ValueError("Need two distinct models and an ordered review window")
+    start=pd.Timestamp(start).date().isoformat(); end=pd.Timestamp(end).date().isoformat()
+    db=connect(path)
+    try:
+        frames=[]
+        for mid in (champion,challenger):
+            frames.append(pd.read_sql_query("""SELECT symbol,origin,target,horizon,p,actual_return
+               FROM forecasts JOIN outcomes USING(model_id,symbol,origin,horizon)
+               WHERE model_id=? AND origin BETWEEN ? AND ? AND target<=?""",
+               db,params=(mid,start,end,end)))
+    finally:
+        db.close()
+    left,right=frames
+    paired=left.merge(right,on=["symbol","origin","target","horizon"],suffixes=("_old","_new"))
+    if paired.empty:
+        return {"passed":False,"reason":"no_paired_prospective_outcomes","rows":0}
+    if paired.horizon.nunique()!=1 or not np.allclose(paired.actual_return_old,paired.actual_return_new,atol=1e-8,rtol=1e-8):
+        raise ValueError("Inconsistent paired outcomes or horizons")
+    horizon=int(paired.horizon.iloc[0]); paired["date"]=pd.to_datetime(paired.origin)
+    paired["target"]=(paired.actual_return_new>0).astype(int)
+    old=paired.p_old.to_numpy(); new=paired.p_new.to_numpy()
+    a=evaluate(paired.target,old); b=evaluate(paired.target,new)
+    ci=paired_block_ci(paired,new,old,horizon)
+    # Require equal evaluated coverage, enough time blocks and lower proper scores.
+    coverage=len(paired)==len(left)==len(right)
+    passed=bool(coverage and paired.date.nunique()>=max(100,8*horizon)
+                and ci["ci95"] is not None and ci["ci95"][1]<0
+                and b["log_loss"]<a["log_loss"] and b["brier"]<a["brier"])
+    return {"passed":passed,"rows":len(paired),"dates":int(paired.date.nunique()),
+            "equal_coverage":coverage,"horizon":horizon,"start":start,"end":end,
+            "champion_metrics":a,"challenger_metrics":b,"paired_brier":ci}
+
+def atomic_json(path,data):
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(dir=path.parent,prefix=".state-")
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            json.dump(data,f,allow_nan=False,indent=2)
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+def promote(registry,ledger,champion,challenger,start,end):
+    # Manual reviewed promotion; no unattended trading or code self-modification.
+    old,new=load(registry,champion),load(registry,challenger)
+    if old["horizon"]!=new["horizon"] or old["synthetic"] or new["synthetic"]:
+        raise ValueError("Incompatible model candidates")
+    if not new["historical_evidence"] or not new["distribution_evidence"]:
+        raise ValueError("Challenger has not passed historical research gates")
+    h=new["horizon"]
+    path=Path(registry)/f"champion-{h}.json"
+    state=json.loads(path.read_text()) if path.exists() else {"active":champion,"history":[],"review_end":""}
+    if state["active"]!=champion or pd.Timestamp(start).date().isoformat()<=state["review_end"]:
+        raise ValueError("Wrong champion or review window already consumed")
+    if pd.Timestamp(start).date().isoformat()<=max(old["holdout_end"],new["holdout_end"]):
+        raise ValueError("Review window overlaps historical evaluation")
+    review=compare(ledger,champion,challenger,start,end)
+    if not review["passed"]:
+        return review
+    state["history"].append(champion)
+    state["active"]=challenger; state["review_end"]=review["end"]; state["review"]=review
+    atomic_json(path,state)
+    return {"active":challenger,**review}
+
+def rollback(registry,horizon):
+    path=Path(registry)/f"champion-{horizon}.json"
+    state=json.loads(path.read_text())
+    if not state["history"]:
+        raise ValueError("No previous champion")
+    prior=state["history"].pop()
+    load(registry,prior)
+    state["active"]=prior
+    # Never rewind the consumed review window.
+    atomic_json(path,state)
+    return {"active":prior,"review_end":state["review_end"]}

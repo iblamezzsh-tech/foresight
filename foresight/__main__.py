@@ -6,13 +6,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .core import read_events, read_prices, run
+from .core import read_events, read_prices
+from .prediction import run_prediction
+from .sessions import sessions
+from .registry import load
+from .engine import predict_saved
+from .ledger import record, settle, compare, promote, rollback
 from .sources import market, news, save_csv, sec
 
 
 def demo():
     rng = np.random.default_rng(42)
-    dates = pd.bdate_range("2019-01-01", periods=800)
+    dates = sessions("2019-01-01", "2023-01-01")[:800]
     rows = []
     for symbol in ["DEMO_A", "DEMO_B", "DEMO_C"]:
         returns = rng.normal(0.0003, 0.018, len(dates))
@@ -46,6 +51,35 @@ def main():
     r.add_argument("--events", nargs="*", default=[])
     r.add_argument("--horizon", type=int, default=7)
     r.add_argument("--journal")
+    r.add_argument("--registry", default="artifacts/registry")
+    r.add_argument("--as-of")
+    r.add_argument("--horizons", nargs="+", type=int)
+    f = subs.add_parser("forecast")
+    f.add_argument("--model-id", required=True)
+    f.add_argument("--registry", default="artifacts/registry")
+    f.add_argument("--prices", required=True)
+    f.add_argument("--events", nargs="*", default=[])
+    f.add_argument("--as-of")
+    f.add_argument("--ledger")
+    e = subs.add_parser("settle")
+    e.add_argument("--prices", required=True)
+    e.add_argument("--ledger", required=True)
+    c = subs.add_parser("compare")
+    c.add_argument("--ledger", required=True)
+    c.add_argument("--champion", required=True)
+    c.add_argument("--challenger", required=True)
+    c.add_argument("--start", required=True)
+    c.add_argument("--end", required=True)
+    a = subs.add_parser("promote")
+    a.add_argument("--ledger", required=True)
+    a.add_argument("--registry", default="artifacts/registry")
+    a.add_argument("--champion", required=True)
+    a.add_argument("--challenger", required=True)
+    a.add_argument("--start", required=True)
+    a.add_argument("--end", required=True)
+    b = subs.add_parser("rollback")
+    b.add_argument("--registry", default="artifacts/registry")
+    b.add_argument("--horizon", required=True, type=int)
     args = parser.parse_args()
     try:
         if args.command == "demo":
@@ -57,15 +91,34 @@ def main():
             save_csv(sec(args.symbol, args.cik), args.out)
         elif args.command == "news":
             save_csv(news(args.symbol, args.start, args.end), args.out)
-        else:
-            report = run(read_prices(args.prices), read_events(args.events), args.horizon)
+        elif args.command == "settle":
+            print(json.dumps(settle(args.ledger, read_prices(args.prices)), indent=2))
+        elif args.command in ("compare", "promote"):
+            result = (compare(args.ledger, args.champion, args.challenger, args.start, args.end)
+                      if args.command == "compare" else
+                      promote(args.registry, args.ledger, args.champion, args.challenger, args.start, args.end))
+            print(json.dumps(result, indent=2, allow_nan=False))
+        elif args.command == "rollback":
+            print(json.dumps(rollback(args.registry, args.horizon), indent=2))
+        elif args.command == "forecast":
+            bundle = load(args.registry, args.model_id)
+            report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of)
             report["created_at"] = datetime.now(timezone.utc).isoformat()
+            if args.ledger:
+                report["ledger"] = record(args.ledger, report, bundle)
             print(json.dumps(report, indent=2, allow_nan=False))
-            if args.journal:
-                path = Path(args.journal)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(report, allow_nan=False) + "\n")
+        else:
+            prices, events = read_prices(args.prices), read_events(args.events)
+            horizons = list(dict.fromkeys(args.horizons or [args.horizon]))
+            for horizon in horizons:
+                report = run_prediction(prices, events, horizon, args.registry, args.as_of)
+                report["created_at"] = datetime.now(timezone.utc).isoformat()
+                print(json.dumps(report, indent=2, allow_nan=False))
+                if args.journal:
+                    path = Path(args.journal)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(report, allow_nan=False) + "\n")
     except (ValueError, RuntimeError, OSError) as exc:
         parser.exit(1, f"Foresight: {exc}\n")
 

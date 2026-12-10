@@ -1,0 +1,212 @@
+"""Frozen, reproducible candidate evaluation and prospective forecasts."""
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+
+import numpy as np
+import pandas as pd
+import sklearn
+from sklearn.linear_model import LogisticRegression
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from threadpoolctl import threadpool_limits
+
+from .prediction import before, dates_of, evaluate, reliability, paired_block_ci, fingerprint, VERSION
+from .sessions import validate_sessions, latest_completed, target_session
+from .intelligence import panel, select_nested, fit_family, raw_predictions, combine, fit_calibrator, probability
+from .distribution import fit_distribution, predict_distribution, distribution_metrics
+from .diagnostics import reference_profile, support, sensitivity, drift_report
+
+def normalize(prices, events, as_of):
+    p=prices.copy()
+    p["date"]=pd.to_datetime(p.date)
+    p["symbol"]=p.symbol.astype(str).str.strip().str.upper()
+    for col in ("close","volume"):
+        p[col]=pd.to_numeric(p[col],errors="raise")
+    if (p.symbol=="").any() or not np.isfinite(p[["close","volume"]]).all().all() or (p.close<=0).any() or (p.volume<0).any():
+        raise ValueError("Invalid price data")
+    latest=latest_completed()
+    cutoff=pd.Timestamp(as_of).normalize() if as_of else latest
+    if cutoff>latest:
+        raise ValueError("As-of date is after latest completed market session")
+    if not as_of and (p.date>latest).any():
+        raise ValueError("Prices contain future or incomplete sessions")
+    p=p.loc[p.date<=cutoff].sort_values(["symbol","date"]).reset_index(drop=True)
+    validate_sessions(p)
+    e=events
+    if e is not None and not e.empty:
+        e=e.copy()
+        e["available_on"]=pd.to_datetime(e.available_on)
+        e=e.loc[e.available_on<=cutoff].sort_values(["symbol","available_on","event_id"]).reset_index(drop=True)
+    return p,e
+
+def split(data,horizon):
+    dates=dates_of(data)
+    minimum=max(420, 12*horizon+240)
+    if len(dates)<minimum:
+        raise ValueError(f"Need {minimum} complete labeled dates for nested validation")
+    test_start=dates[int(len(dates)*.8)]
+    dev=before(data,test_start)
+    dev_dates=dates_of(dev)
+    cal_start=dev_dates[int(len(dev_dates)*.75)]
+    train=before(dev,cal_start)
+    cal=dev.loc[dev.date>=cal_start]
+    test=data.loc[data.date>=test_start]
+    for name,part in (("training",train),("calibration",cal),("test",test)):
+        if len(part)<50 or part.target.nunique()!=2:
+            raise ValueError(f"Insufficient {name} observations/classes")
+    return train,cal,test,cal_start,test_start
+
+def baselines(train,test):
+    prior=float(train.target.mean())
+    stats=train.groupby("symbol").target.agg(["sum","count"])
+    ticker=(stats["sum"]+30*prior)/(stats["count"]+30)
+    cols=["ret5","ret20","vol20"]
+    momentum=make_pipeline(SimpleImputer(strategy="median"),StandardScaler(),
+                           LogisticRegression(C=.1,max_iter=1000,random_state=42))
+    momentum.fit(train[cols],train.target.astype(int))
+    return {"historical":np.full(len(test),prior),"neutral":np.full(len(test),.5),
+            "ticker_prior":test.symbol.map(ticker).fillna(prior).to_numpy(),
+            "momentum":momentum.predict_proba(test[cols])[:,1]}
+
+def date_loss(frame,p):
+    d=pd.DataFrame({"date":frame.date.to_numpy(),"loss":(p-frame.target.to_numpy())**2})
+    return float(d.groupby("date").loss.mean().mean())
+
+def gate(test,p,base,horizon,calibrated):
+    score=evaluate(test.target,p)
+    scores={name:evaluate(test.target,v) for name,v in base.items()}
+    intervals={name:paired_block_ci(test,p,v,horizon,alpha=.05/len(base)) for name,v in base.items()}
+    passed=bool(calibrated and all(intervals[n]["ci95"] is not None and intervals[n]["ci95"][1]<0
+                    and score["brier"]<scores[n]["brier"] and score["log_loss"]<scores[n]["log_loss"]
+                    for n in base))
+    return passed,score,scores,intervals
+
+def run(prices,events=None,horizon=7,registry=None,as_of=None):
+    if not isinstance(horizon,int) or not 1<=horizon<=30:
+        raise ValueError("Horizon must be an integer from 1 to 30 sessions")
+    prices,events=normalize(prices,events,as_of)
+    data,cols=panel(prices,events,horizon)
+    eligible=data.dropna(subset=["ret60","vol20","target","label_end","future_return"])
+    train,cal,test,cal_start,test_start=split(eligible,horizon)
+    recipes,weights,regimes,inner_scores,audit=select_nested(train,cols)
+    models=fit_family(train,cols,recipes)
+    pcal,_=combine(raw_predictions(models,cal,cols),regimes,weights,cal)
+    calibrator=fit_calibrator(pcal,cal.target.astype(int).to_numpy())
+    return_models,padding,base_q=fit_distribution(train,cal,cols)
+    bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
+            "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
+            "return_models":return_models,"interval_padding":padding,
+            "profile":reference_profile(train,cols),
+            "event_features":bool(events is not None and not events.empty),
+            "trained_until":train.label_end.max().date().isoformat(),
+            "calibrated_until":cal.label_end.max().date().isoformat(),
+            "holdout_start":test_start.date().isoformat(),
+            "holdout_end":test.label_end.max().date().isoformat()}
+    p,spread=probability(bundle,test)
+    q,mean=predict_distribution(bundle,test)
+    baseline=baselines(train,test)
+    approved,score,scores,intervals=gate(test,p,baseline,horizon,calibrator is not None)
+    dist=distribution_metrics(test.future_return,q,mean)
+    base_dist=distribution_metrics(test.future_return,np.tile(base_q,(len(test),1)),
+                                   np.full(len(test),train.future_return.mean()))
+    # Empirical interval performance must be adequate; thresholds are fixed,
+    # exploratory and conservative rather than optimized trading rules.
+    distribution_ok=dist["coverage90"]>=.85 and dist["interval_score"]<base_dist["interval_score"]
+    bundle["historical_evidence"]=bool(approved)
+    bundle["distribution_evidence"]=bool(distribution_ok)
+    bundle["prices_sha256"]=fingerprint(prices)
+    bundle["events_sha256"]=fingerprint(events) if events is not None else None
+    bundle["model_id"]=hashlib.sha256(json.dumps({
+        "version":VERSION,"horizon":horizon,"prices":bundle["prices_sha256"],
+        "events":bundle["events_sha256"],"recipes":recipes,"features":cols,
+        "numpy":np.__version__,"sklearn":sklearn.__version__,
+        "pandas":pd.__version__},sort_keys=True).encode()).hexdigest()[:24]
+    bundle["synthetic"]=bool(prices.symbol.str.startswith("DEMO_").any())
+    scored=test[["date","symbol","regime","target"]].copy()
+    scored["p"]=p
+    by_symbol={str(k):{"rows":len(v),**evaluate(v.target,v.p)} for k,v in scored.groupby("symbol")}
+    by_regime={str(k):{"rows":len(v),**evaluate(v.target,v.p)} for k,v in scored.groupby("regime")}
+    report={"version":VERSION,"model_id":bundle["model_id"],"horizon_sessions":horizon,
+            "target":"strictly positive adjusted close-to-close return",
+            "features":cols,"holdout_start":bundle["holdout_start"],"holdout_end":bundle["holdout_end"],
+            "train_rows":len(train),"test_rows":len(test),"final_train_rows":len(train),
+            "metrics":{"model":score,"baseline":scores["historical"],"baselines":scores},
+            "selection":{"weights":weights,"regime_weights":regimes,"recipes":recipes,
+                         "inner_log_loss":inner_scores,"outer_folds":audit,
+                         "selection_end":train.date.max().date().isoformat()},
+            "calibration":{"historical":{"calibration_start":cal_start.date().isoformat(),
+                          "calibration_rows":len(cal),"calibration_method":"sigmoid" if calibrator is not None else "identity_fallback"},
+                           "holdout_reliability":reliability(test.target,p)},
+            "distribution":{"model":dist,"baseline":base_dist,"passed":bool(distribution_ok),
+                            "nominal_coverage":.9,"padding":padding},
+            "evidence":{"passed":bool(approved),"reason":"historical_evidence_only" if approved else "no_robust_baseline_advantage",
+                        "paired_brier":intervals,"familywise_alpha":.05,
+                        "mean_model_disagreement":float(spread.mean())},
+            "holdout_by_symbol":by_symbol,"holdout_by_regime":by_regime,
+            "reproducibility":{"seed":42,"prices_sha256":bundle["prices_sha256"],
+                               "events_sha256":bundle["events_sha256"],
+                               "python":platform.python_version(),"sklearn":sklearn.__version__,
+                               "pandas":pd.__version__,"numpy":np.__version__},
+            "warnings":["Research only; no investment advice or established trading edge.",
+                        "No refit on holdout labels: forecasts use the exact evaluated model.",
+                        "Intervals are empirical; dependent market returns violate exchangeability.",
+                        "Survivorship and vendor revisions require a point-in-time licensed dataset.",
+                        "Source coverage, revisions, and current universe are not independently certified.",
+                        "Repeated external holdout access cannot be prevented."]}
+    if registry:
+        from .registry import register
+        report["registry"]=register(registry,bundle,report)
+        if not report["registry"]["fresh_holdout"]:
+            report["evidence"]["passed"]=False
+            report["evidence"]["reason"]="reused_holdout"
+            bundle["historical_evidence"]=False
+    report.update(forecast_panel(bundle,data))
+    return report
+
+def forecast_panel(bundle,data):
+    latest_date=data.date.max()
+    latest=data.loc[data.date==latest_date].dropna(subset=["ret60","vol20"])
+    if latest.empty:
+        raise ValueError("No current observations with sufficient history")
+    if latest_date<=pd.Timestamp(bundle["calibrated_until"]):
+        raise ValueError("Cannot forecast before model calibration labels mature")
+    p,spread=probability(bundle,latest)
+    q,mean=predict_distribution(bundle,latest)
+    end=target_session(latest_date,bundle["horizon"]).date().isoformat()
+    stale=latest_date<latest_completed()
+    drift=drift_report(bundle["profile"],latest)
+    out=[]
+    for i,(_,row) in enumerate(latest.iterrows()):
+        reasons=[]
+        if not bundle["historical_evidence"]: reasons.append("no_robust_historical_advantage")
+        if not bundle["distribution_evidence"]: reasons.append("distribution_not_validated")
+        if bundle["synthetic"]: reasons.append("synthetic_training")
+        if stale: reasons.append("stale_or_historical_input")
+        if spread[i]>.2: reasons.append("model_disagreement")
+        if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
+        s=support(bundle["profile"],row)
+        if s["outlier_fraction"]>.2 or s["unexpected_missing"]: reasons.append("outside_training_support")
+        if bundle["event_features"] and (pd.isna(row.revenue) or pd.isna(row.net_income)):
+            reasons.append("incomplete_financial_features")
+        out.append({"symbol":row.symbol,"as_of":latest_date.date().isoformat(),"target_session":end,
+                    "reference_close":float(row.close),"p_up":float(p[i]),"p_not_up":float(1-p[i]),
+                    "expected_return":float(mean[i]),"median_return":float(q[i,1]),
+                    "return_interval90":[float(q[i,0]),float(q[i,2])],
+                    "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
+                    "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]),
+                    "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
+    return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
+            "drift":drift,"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
+
+def predict_saved(bundle,prices,events=None,as_of=None):
+    with threadpool_limits(limits=1):
+        prices,events=normalize(prices,events,as_of)
+        data,cols=panel(prices,events,bundle["horizon"])
+        if cols!=bundle["features"]:
+            raise ValueError("Feature schema differs from registered model")
+        return {"version":bundle["version"],"model_id":bundle["model_id"],
+                "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data)}

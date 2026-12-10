@@ -1,23 +1,31 @@
-# Prediction Core 0.2
+# Prediction Core 0.3 — frozen, CPU-only research
 
-## Scope
-Private, CPU-only research. Three classical estimators trained on the user's data, not external AI weights. The target is whether adjusted closing price is higher after H observed sessions (default 7). Zero return is not-up; no separate neutral class. Forecasts are not buy/sell instructions.
+No third-party generative or pretrained AI. Classical estimators are trained on the user's data. The optional legacy news sentiment adapter is not independent NLP; leave it disabled for an entirely independent model.
 
-## Chronology
-1. Build trailing-only features (60-session warmup) and same-date cross-sectional medians. Each price row must be a complete actual session; supply a point-in-time universe. Current data adapters do not guarantee this.
-2. Freeze last 20% of labeled dates as holdout. Remove training rows whose label end reaches the boundary.
-3. First 75% of the remaining development dates is the selection block. Three expanding-window folds, purged at each boundary, compare logistic regression, histogram gradient boosting and extra trees. Select two by pooled out-of-fold log loss, with equal weights.
-4. Fit selected base models on early development; fit a sigmoid calibrator on later development only. Freeze all estimators before holdout scoring.
-5. Compare with pooled historical frequency, neutral 0.5 and per-symbol shrunk historical frequency. Report Brier, log loss, accuracy, balanced accuracy, AUC, reliability bins, per-symbol results and an approximate paired moving-block bootstrap interval (date clusters preserved, equal date weight).
-6. Require lower Brier and log loss than all baselines and negative upper confidence bound against ticker prior; abstain when evidence is inadequate. Also abstain for calibration failure, near-neutral probability, large model disagreement or incomplete optional event features. Thresholds are conservative research defaults, not optimized trading rules.
-7. Refit a new model on labels matured strictly before the latest date, using the same selected recipe and a fresh chronological calibration block. Do not present historical holdout performance as independently measured performance of the refit.
+## Scope and data contract
+NASDAQ daily adjusted closes, consistent volume, one complete exchange session per row. The NASDAQ calendar rejects gaps and non-session dates within each ticker's observed lifetime. It does not establish point-in-time universe membership, delisting coverage, listing dates, source completeness, or correct corporate actions. The free data adapter cannot certify those. The as-of option truncates rows and events, but cannot restore vendor revisions. Synthetic demo symbols are always marked abstain.
 
-## Research limits
-- One historical holdout is not proof of persistent edge; do not repeatedly tune against it. Use untouched prospective data for subsequent decisions.
-- Correlated overlapping returns, nonstationarity, survivorship, delistings, corporate actions, incomplete sessions, and selection bias require stronger data and further testing.
-- Bootstrap intervals are approximate; dependence may extend beyond block length. Individual probability uncertainty is not measured by disagreement.
-- No automated trading, risk-return simulation, transaction costs, live data guarantees, persistent fitted artifacts, or continuous learning yet.
-- News sentiment is optional and currently external; the prediction estimators are independent, but independent news intelligence is future work.
-- Synthetic tests validate software behavior, not predictive skill. No actual market data included.
+## Scientific pipeline
+- 29 trailing/cross-sectional market features; optional 5 event features. Market regime proxies are rules, not validated latent regimes.
+- Default 7 sessions; 1–30 supported. Each horizon is trained separately. At least max(420,12H+240) labeled dates after 60-session warmup. Sparse folds may require more.
+- Last 20% of labeled dates frozen as holdout; all boundaries purge labels that mature at or beyond the next block.
+- Separate model-selection/training and calibration blocks. Nested expanding-window selection compares six fixed recipes within three model families; outer out-of-fold losses determine shrinkage ensemble weights, globally and per regime where data permit.
+- Base models are frozen before separate sigmoid calibration. Non-positive calibration slope triggers abstention. No refit using holdout outcomes: saved model is the exact evaluated bundle.
+- Four baselines: neutral, pooled prior, shrunken ticker prior, simple momentum classifier. Require improvement in Brier and log loss against all, plus approximate familywise-adjusted paired date-block bootstrap evidence. The interval key ci95 is a compatibility name; with four baselines each interval uses alpha=.0125. Dependence beyond block length can invalidate inference.
+- Separate mean and .05/.5/.95 return regressors; chronological empirical residual interval expansion, sorted quantiles, empirical coverage and proper interval score against historical quantiles. This is not a distribution-free 90% guarantee under market dependence.
+- Per-symbol/regime metrics, reliability bins, training support/drift diagnostics, and median-replacement local sensitivity. Sensitivity is nonadditive and noncausal.
+- Abstain for weak evidence, bad interval validation, stale or synthetic input, out-of-support features, near-neutral probability, model disagreement or missing key financial facts. Thresholds are prespecified heuristics, not optimized decision policy. No automatic trading.
+- Frozen local registry uses checksummed joblib artifacts and historical holdout overlap detection. Load only locally generated trusted artifacts; hashes do not protect against a malicious local owner. Registry designed for one writer at a time. External repeated holdout access cannot be prevented.
+- SQLite prospective ledger rejects past/synthetic predictions, stores immutable original forecasts and settles only exact target dates. Revised adjusted origin closes are flagged, not silently settled. Prospective review uses matched outcomes, proper scores, minimum dates, block bootstrap and disjoint windows before manual promotion. Rollback preserves consumed review windows. Local owner can modify the database; this is not cryptographically immutable.
+- No real market validation has yet been established. Synthetic tests do not demonstrate predictive skill. No live trading or brokerage integration.
 
-Run with existing CLI: `python -m foresight run --prices data/prices.csv --horizon 7`. At least 250 labeled observation dates after 60-session warmup and horizon loss are required. The model will still emit research probabilities when abstaining, visibly marked as such.
+## Run
+```sh
+python -m foresight demo --out data/demo.csv
+python -m foresight run --prices data/demo.csv --horizon 7
+python -m foresight run --prices data/prices.csv --horizons 1 7 30 --registry artifacts/registry
+python -m foresight forecast --model-id MODEL_ID --prices data/prices.csv --ledger data/experience.db
+python -m foresight settle --prices data/prices.csv --ledger data/experience.db
+python -m foresight compare --ledger data/experience.db --champion OLD_ID --challenger NEW_ID --start YYYY-MM-DD --end YYYY-MM-DD
+```
+Use `--as-of YYYY-MM-DD` for historical replay (no prospective ledger). Use `--events ...` consistently for models trained on event features. The registry is local, not a GitHub artifact or a hosted server. For promotion, use `promote` with the same arguments as compare plus registry; `rollback --horizon 7` restores a prior champion. A new candidate is trained by run. No scheduled or unattended retraining is enabled; the operator controls runs to stay within a zero-cost budget.
