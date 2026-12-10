@@ -225,6 +225,8 @@ class Warehouse:
 
     def snapshot(self, dataset, cutoff=None):
         cutoff = utc(cutoff)
+        if pd.Timestamp(cutoff) > pd.Timestamp(utc()):
+            raise ValueError("Snapshot cutoff cannot be in the future")
         with closing(self.connect()) as db:
             row = db.execute("""
                 SELECT s.*,o.observed_at FROM observations o JOIN snapshots s ON s.id=o.snapshot
@@ -247,6 +249,14 @@ class Warehouse:
         row["cutoff"] = cutoff
         return row, normalized
 
+    def raw_snapshot(self,dataset,cutoff=None):
+        row,_ = self.snapshot(dataset,cutoff)
+        with closing(self.connect()) as db:
+            body=db.execute("SELECT body FROM payloads WHERE sha=?",(row["raw_sha"],)).fetchone()
+            if body is None or digest(body[0])!=row["raw_sha"]:
+                raise ValueError("Raw payload checksum mismatch")
+            return row,body[0]
+
     def export(self, dataset, cutoff, out, *, max_age_hours=None):
         row, data = self.snapshot(dataset, cutoff)
         age = (pd.Timestamp(row["cutoff"]) - pd.Timestamp(row["observed_at"])).total_seconds()/3600
@@ -260,7 +270,7 @@ class Warehouse:
         elif row["kind"] == "prices":
             f = read_prices(io.BytesIO(data))
             day = latest_completed(pd.Timestamp(row["cutoff"]))
-            if f.date.max() != day:
+            if f.date.max() != day or not (f.groupby("symbol").date.max()==day).all():
                 raise ValueError("Price dataset does not cover latest completed session at cutoff")
         row.update(export_sha=digest(data), age_hours=age,
                    evidence="observed_snapshot_not_historical_rowwise_pit_certification")
@@ -338,3 +348,40 @@ def reconcile_prices(left, right, tolerance=.005):
             "right_only": int((joined._merge=="right_only").sum()),
             "disagreements": int((both & (delta>tolerance)).sum()),
             "max_relative_difference": float(delta[both].max()) if both.any() else None}
+
+
+def macro_panel(frame,days):
+    """Reconstruct latest published observation per series and session.
+    Vintage dates use a one-calendar-day safety lag. Missing newest values
+    stay missing rather than falling back to old data. No observed-time claim.
+    """
+    import heapq
+    from datetime import timedelta
+    f=validate_vintages(frame)
+    dates=sorted({date.fromisoformat(str(d)) for d in days})
+    rows=[]
+    for series,g in f.groupby("series"):
+        candidates=[]
+        for row in g.itertuples(index=False):
+            obs=date.fromisoformat(row.date)
+            begin=date.fromisoformat(row.realtime_start)
+            end=date.fromisoformat(row.realtime_end)
+            candidates.append((max(obs,begin),obs,begin,end,row.value))
+        candidates.sort(key=lambda x:(x[0],x[1],x[2]))
+        active=[]
+        i=0
+        for day in dates:
+            prior=day-timedelta(days=1)
+            while i<len(candidates) and candidates[i][0]<=prior:
+                _,obs,begin,end,value=candidates[i]
+                heapq.heappush(active,(-obs.toordinal(),-begin.toordinal(),i,end,value))
+                i+=1
+            while active and active[0][3]<prior:
+                heapq.heappop(active)
+            if active:
+                obs,begin,_,_,value=active[0]
+                rows.append([day.isoformat(),series,date.fromordinal(-obs).isoformat(),
+                             date.fromordinal(-begin).isoformat(),value])
+            else:
+                rows.append([day.isoformat(),series,"","",np.nan])
+    return pd.DataFrame(rows,columns=["date","series","observation_date","vintage_start","value"])

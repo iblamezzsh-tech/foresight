@@ -44,6 +44,14 @@ def main(argv=None):
     v.add_argument("--cutoff", required=True, help="Observed snapshot cutoff, ISO timezone")
     v.add_argument("--day", required=True, help="Historical reconstruction date")
     v.add_argument("--out", required=True)
+    mp = sub.add_parser("macro-panel")
+    mp.add_argument("dataset")
+    for flag in ("cutoff","start","end","out"):
+        mp.add_argument("--"+flag,required=True)
+    ff = sub.add_parser("financial-facts")
+    ff.add_argument("dataset")
+    ff.add_argument("--cutoff",required=True)
+    ff.add_argument("--out",required=True)
     sub.add_parser("health")
     sub.add_parser("verify")
     b = sub.add_parser("backup")
@@ -96,6 +104,33 @@ def main(argv=None):
             data = csv_bytes(f)
             result.update(reconstruction_day=args.day,rows=len(f),export_sha=digest(data),
                           evidence="provider_reported_historical_reconstruction_not_observed_time")
+            atomic_write(args.out,data)
+            atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
+        elif args.command in ("macro-panel","financial-facts"):
+            from .data_intelligence import macro_panel,digest,canonical
+            if args.command=="macro-panel":
+                from .sessions import sessions
+                result,data=w.snapshot(args.dataset,args.cutoff)
+                if result["kind"]!="vintages" or args.end>pd.Timestamp(result["cutoff"]).date().isoformat():
+                    raise ValueError("Invalid vintage dataset or reconstruction bounds")
+                days=[x.date().isoformat() for x in sessions(args.start,args.end)]
+                if not days:
+                    raise ValueError("No sessions requested")
+                f=macro_panel(pd.read_csv(io.BytesIO(data)),days)
+                evidence="provider_reported_historical_reconstruction_not_observed_time"
+            else:
+                from .financial_data import financial_facts
+                from .sessions import latest_completed
+                result,data=w.raw_snapshot(args.dataset,args.cutoff)
+                if result["provider"]!="SEC" or result["spec"].get("raw_format")!="provider_json":
+                    raise ValueError("Expected SEC companyfacts snapshot")
+                payload=json.loads(data)
+                f=financial_facts(result["spec"]["symbol"],payload["companyfacts"])
+                day=latest_completed(pd.Timestamp(result["cutoff"])).date().isoformat()
+                f=f.loc[f.available_on<=day]
+                evidence="as_filed_date_proxy_not_exact_release_time"
+            data=csv_bytes(f)
+            result.update(rows=len(f),export_sha=digest(data),evidence=evidence)
             atomic_write(args.out,data)
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
         elif args.command == "health":

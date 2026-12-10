@@ -110,6 +110,35 @@ class DataTests(unittest.TestCase):
             self.assertEqual(bad.call_count,2)
             self.assertEqual(len(self.w.health()["recent_failures"]),2)
 
+    def test_macro_panel_revisions_and_missing_latest(self):
+        from foresight.data_intelligence import macro_panel
+        f=pd.DataFrame([["CPI","2024-01-01","2024-02-13","2024-03-11",100],
+                        ["CPI","2024-01-01","2024-03-12","9999-12-31",101],
+                        ["CPI","2024-02-01","2024-03-13","9999-12-31",None]],
+                       columns=["series","date","realtime_start","realtime_end","value"])
+        p=macro_panel(f,["2024-03-12","2024-03-13","2024-03-14"])
+        self.assertEqual(p.value.iloc[:2].tolist(),[100,101])
+        self.assertTrue(pd.isna(p.value.iloc[2]))
+
+    def test_financial_exact_periods_and_q4(self):
+        from foresight.financial_data import matched_events,financial_facts
+        def fact(start,end,val,acc="a",filed="2025-02-01"):
+            return {"start":start,"end":end,"val":val,"filed":filed,"accn":acc,"form":"10-K"}
+        def payload(rev,profit):
+            return {"facts":{"us-gaap":{"Revenues":{"units":{"USD":rev}},
+                    "NetIncomeLoss":{"units":{"USD":profit}}}}}
+        rev=[fact("2024-01-01","2024-12-31",400),fact("2024-01-01","2024-09-30",300)]
+        profit=[fact("2024-01-01","2024-12-31",80),fact("2024-01-01","2024-09-30",60)]
+        p=payload(rev,profit)
+        f=matched_events("X",p).set_index("kind").value
+        self.assertEqual(f["revenue"],100)
+        self.assertEqual(f["net_income"],20)
+        self.assertAlmostEqual(f["fund_profit_margin"],.2)
+        self.assertEqual(len(financial_facts("X",p)),4)
+        bad=payload([fact("2024-10-01","2024-12-31",100)],
+                    [fact("2024-10-02","2024-12-31",20)])
+        self.assertTrue(matched_events("X",bad).empty)
+
     def test_reconciliation(self):
         result = reconcile_prices(io.BytesIO(PRICES),io.BytesIO(PRICES.replace(b"101",b"110")))
         self.assertEqual(result["matched"],2)

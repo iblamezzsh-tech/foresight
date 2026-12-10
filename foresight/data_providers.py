@@ -125,7 +125,7 @@ def collect_alfred(series, start, end, vintage_start, vintage_end):
 
 def collect_sec(symbol, cik):
     """Current ticker/CIK verification, immutable companyfacts and metadata."""
-    from .fundamental import parse_fundamentals
+    from .financial_data import matched_events
     agent = os.environ.get("SEC_USER_AGENT", "").strip()
     if "@" not in agent or int(cik) <= 0:
         raise ValueError("Set SEC_USER_AGENT and valid CIK")
@@ -139,12 +139,12 @@ def collect_sec(symbol, cik):
     facts = get("https://data.sec.gov/api/xbrl/companyfacts/"+ident, headers=headers).json()
     if int(facts["cik"]) != int(cik):
         raise ValueError("Companyfacts CIK mismatch")
-    f = parse_fundamentals(symbol, facts)
+    f = matched_events(symbol, facts)
     if f.empty:
         raise ValueError("No supported financial ratios")
     return csv_bytes(f), canonical({"submissions":meta,"companyfacts":facts}).encode(), {
         "symbol":symbol,"cik":int(cik),"raw_format":"provider_json",
-        "release_precision":"next_calendar_day_proxy","historical_identity":"not_verified"}
+        "release_precision":"next_calendar_day_proxy","historical_identity":"not_verified","financial_parser":"matched_v1"}
 
 
 def collect_news(symbol, start, end):

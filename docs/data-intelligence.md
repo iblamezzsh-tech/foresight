@@ -46,13 +46,11 @@ export can be created with data vintage macro --cutoff ... --day YYYY-MM-DD
   intervals require a separately verified universe; no automatic fabricated
   repair. Imported prices without a coverage spec are marked unknown.
 - SEC verifies current ticker/CIK and archives companyfacts and submissions.
-  Ratios use existing as-filed parser; exact acceptance timestamps, Q4
-  reconstruction, amendments and historical aliases still need dedicated
-  evidence and feature-schema migration.
+  The V1 collector uses matched fiscal periods and accession IDs, preserves amended filings for the current period and derives Q4 only when annual and nine-month figures are available in the same accession. Ambiguous same-day filings are skipped. Exact acceptance timestamps, full XBRL contexts, historical aliases and cross-filing Q4 reconstruction still need dedicated evidence.
 - Event absence is not a certified zero. Existing V0.9 feature semantics are
   intentionally unchanged to preserve frozen models. New data exports do not
   automatically turn historical model reports into prospective evidence.
-- Macro vintage reconstruction is not yet a row-wise legacy feature adapter.
+- Macro vintage reconstruction includes a per-session latest-observation panel, but is not yet a legacy feature adapter.
   No live provider availability or entitlement is asserted by offline tests.
 - Collection is explicit CLI, not a persistent scheduler. A JSON plan runs independent jobs and resumes fresh matching requests; each job still downloads a full requested snapshot. Automatic incremental range merging and provider failover remain separate work. Imported secondary prices can be reconciled when adjustment conventions match.
 - For large multi-asset/intraday workloads, evaluate columnar storage and
@@ -82,3 +80,19 @@ filings use SEC submissions archives. Forecast requires matching frozen model
 feature schema and fresh observed inputs at the cutoff; includes snapshot
 identity, and abstains because source certification is not established.
 No ledger writes or promotion occur through this wrapper.
+
+
+### Expanded financial and macro research exports
+
+    python -m foresight data financial-facts aapl-fund --cutoff ISO_TIMESTAMP --out data/financial-facts.csv
+    python -m foresight data macro-panel macro --cutoff ISO_TIMESTAMP --start 2021-01-01 --end 2024-12-31 --out data/macro-panel.csv
+
+Financial facts retain accession, form, tag, unit, fiscal interval and filing
+date for twelve supported metrics. The V1 SEC adapter emits legacy-compatible
+revenue/net-income only for matched intervals plus supported ratios. Q4 is
+derived only when the required facts coexist in one filing. Missing values
+remain missing; legacy frozen feature semantics are not replaced. Macro panel
+selects the latest observation from the vintage active before each session
+date, with one-day conservative lag and no fallback over a missing newest
+observation. Both exports are research artifacts, not claims of exact
+historical observation timestamps.
