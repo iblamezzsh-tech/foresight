@@ -256,9 +256,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                             "coverage":{k:coverage(v) for k,v in (("train",train),("calibration",cal),("test",test))}}
     from . import research_hub as research
     report["research"]=research.catalog("three_session_only" if horizon!=3 else "research_not_requested")
-    if research_dir is not None and horizon==3:
+    if horizon==3:
         raw,hashes=research.inputs(research_dir)
-        shadow=research.fit(prices,train,raw,cal_start)
+        shadow=research.fit(prices,train,raw,cal_start,only_world=research_dir is None)
         bundle["research_shadow"]=shadow
         bundle["research_input_hashes"]=hashes
         # Research artifacts have distinct identities; primary probabilities are unchanged.

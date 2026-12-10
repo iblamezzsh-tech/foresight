@@ -53,6 +53,8 @@ def attach(report):
         row["reasoning"]=analyze(row)
         row["reasoning"]["scenario_evidence"]={"scope":"market_panel_not_symbol_specific","identification":studies.get("identification","not_established"),"studies":studies.get("studies",{})}
         row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
+        if "neural_world_scenarios" in row:
+            row["reasoning"]["world_simulation"]={"source":"neural_world","scope":"joint_empirical_residual_scenarios","scenarios":row["neural_world_scenarios"]}
         # Bounded research priorities; recommendations only, no external action.
         tasks=[]
         if row["reasoning"]["missing_experts"]:tasks.append({"priority":1,"action":"inspect_missing_expert_inputs","experts":row["reasoning"]["missing_experts"]})

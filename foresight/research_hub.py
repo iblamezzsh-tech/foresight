@@ -13,13 +13,14 @@ from . import factor_research as factor, event_research as event
 from . import earnings_research as earnings, filing_reaction as filing
 from . import transfer, headlines, information_v2 as information
 from .deep import fit_deep, predict_deep
+from . import neural_world
 from .context import split_context
 from .prediction import evaluate, paired_block_ci
 from .evaluation import date_scores
 from .sessions import origin_window_open, target_session
 from .stacking import date_weights
 
-SCHEMA=2
+SCHEMA=3
 from .expert_catalog import NAMES, CORE_RESEARCH
 INPUTS={"event":"news.csv","earnings":"earnings.csv","filing":"filings.csv"}
 MIN_DATES=50
@@ -71,7 +72,7 @@ def inputs(root):
         hashes["headline_outcomes"]=hashlib.sha256(json.dumps(rows,separators=(",",":")).encode()).hexdigest()
     return out,hashes
 
-def panels(prices,raw):
+def panels(prices,raw,only_world=False,include_world=True):
     targets,context=split_context(prices)
     universe=sorted(targets.symbol.unique())
     context=context.copy()
@@ -80,8 +81,10 @@ def panels(prices,raw):
     if set(universe)&available:
         raise ValueError("Research context and target symbols must be disjoint")
     frames={}; reasons={}
+    if include_world:frames["neural_world"]=neural_world.panel(prices)
+    if only_world:return frames,reasons,None
     if "QQQ" not in available:
-        return frames,{name:"missing_CTX:QQQ" for name in NAMES if name!="headline"},None
+        return frames,{name:"missing_CTX:QQQ" for name in NAMES if name not in ("headline","neural_world")},None
     q=context[context.symbol=="QQQ"]
     base=factor.factor_panel(pd.concat([targets,q],ignore_index=True))
     base=base.dropna(subset=["beta60","resid_vol20","m_vol20","m_ret1"])
@@ -129,13 +132,17 @@ def train_headline(raw,train,cutoff):
     selected=[r for r in rows if (r["symbol"],r["origin"]) in keys]
     return headlines.fit_headline_expert(selected,outcomes,cutoff)
 
-def fit(prices,train,raw,cutoff):
+def fit(prices,train,raw,cutoff,only_world=False):
     cutoff=pd.Timestamp(cutoff)
     if train.empty or not (train.date.lt(cutoff)&train.label_end.lt(cutoff)).all():
         raise ValueError("Research training keys must mature strictly before cutoff")
-    frames,reasons,cols=panels(prices,raw)
-    state={"schema":SCHEMA,"models":{},"status":{}}
+    frames,reasons,cols=panels(prices,raw,only_world=only_world)
+    state={"schema":SCHEMA,"models":{},"status":{},"only_world":only_world}
     for name in CORE_RESEARCH:
+        if only_world and name!="neural_world":
+            state["status"][name]={"status":"unavailable","reason":"optional_research_not_requested"};continue
+        if name=="neural_world" and train.target.nunique()!=2:
+            state["status"][name]={"status":"unavailable","reason":"insufficient_target_classes"};continue
         if name=="headline":
             if "headline" not in raw or "outcomes" not in raw:
                 state["status"][name]={"status":"unavailable","reason":"missing_observed_headlines_or_outcomes"};continue
@@ -158,11 +165,16 @@ def fit(prices,train,raw,cutoff):
             model=fit_deep(tr)
             if model is None:
                 state["status"][name]={"status":"unavailable","reason":"insufficient_deep_training"};continue
+        elif name=="neural_world":
+            model=neural_world.fit(tr)
+            if model is None:
+                state["status"][name]={"status":"unavailable","reason":"insufficient_world_training_or_calibration"};continue
         else:model=transfer.fit(tr,cols)
         state["models"][name]=model
         state["status"][name]={"status":"trained_shadow","train_rows":len(tr),"train_dates":int(tr.date.nunique()),
                                 "train_label_end":tr.label_end.max().date().isoformat()}
         if name=="deep":state["status"][name].update(architecture=model["architecture"],converged=model["converged"],iterations=model["iterations"])
+        if name=="neural_world":state["status"][name].update({k:model[k] for k in ("architecture","converged","iterations","calibration_dates","calibration_start","calibration_label_end","calibration_mae_scaled")})
     if information.NAME not in raw:
         state["status"][information.NAME]={"status":"unavailable","reason":"missing_information_jsonl"}
     else:
@@ -217,11 +229,11 @@ def observed_archives(raw,cutoff):
     return out
 
 def predict(state,prices,keys,raw,observed_before=None):
-    if state["schema"] not in (1,SCHEMA):raise ValueError("Unsupported research schema")
+    if state["schema"] not in (1,2,SCHEMA):raise ValueError("Unsupported research schema")
     if not state["models"]:return {}
     if observed_before is not None:
         raw=observed_archives(raw,observed_before)
-    frames,_,_=panels(prices,raw)
+    frames,_,_=panels(prices,raw,only_world=state.get("only_world",False),include_world="neural_world" in state["models"])
     out={}
     for name,model in state["models"].items():
         if name==information.NAME:
@@ -239,6 +251,10 @@ def predict(state,prices,keys,raw,observed_before=None):
         if name not in frames:continue
         f=match(frames[name],keys)
         if f.empty:continue
+        if name=="neural_world":
+            pred=neural_world.predict(model,f)
+            if not pred.empty:out[name]=pred
+            continue
         if name=="factor":p=factor.predictions(model,f)["factor"]
         elif name=="event":p=event.predict(model,f)["joint"]
         elif name=="earnings":p=model["joint"].predict_proba(f[earnings.BASE+earnings.EARN])[:,1]
@@ -274,8 +290,11 @@ def evaluate_matched(state,pred,test,primary):
 def attach(report,state,pred):
     lookup={name:{(s,d.date().isoformat()):float(p) for s,d,p in zip(f.symbol,f.date,f.p)}
             for name,f in pred.items()}
+    world=pred.get("neural_world")
+    scenarios={(s,d.date().isoformat()):v for s,d,v in zip(world.symbol,world.date,world.scenario)} if world is not None and "scenario" in world else {}
     for row in report["forecasts"]:
         key=(row["symbol"],row["as_of"])
+        if key in scenarios:row["neural_world_scenarios"]=scenarios[key]
         row["research_experts"]={name:{"p_up":lookup.get(name,{}).get(key),"weight":0.,
             "status":"shadow_prediction" if key in lookup.get(name,{}) else "unavailable",
             "reason":None if key in lookup.get(name,{}) else (state["status"].get(name,{}).get("reason") or "no_eligible_current_observation")}

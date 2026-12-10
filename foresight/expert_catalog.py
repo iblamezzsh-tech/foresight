@@ -3,7 +3,7 @@ import math
 
 DOMAINS={"factor":"cross_asset","event":"events","earnings":"financial",
          "filing":"financial","transfer":"market","headline":"news",
-         "deep":"deep_learning","information_v2":"information"}
+         "deep":"deep_learning","information_v2":"information","neural_world":"world_model"}
 NAMES=tuple(DOMAINS)
 CORE_RESEARCH=tuple(n for n in NAMES if n!="information_v2")
 

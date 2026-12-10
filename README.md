@@ -72,3 +72,7 @@ See [integration contracts](docs/integration-contracts.md) for observed Data V3 
 ## Evidence-grounded cognition research
 
 [Scenario studies and adaptive fusion](docs/cognition-research.md) extend the forecast report, recorded experience and autonomous research cycle without changing primary probabilities or approving trading signals.
+
+## Neural World Model V1
+
+New three-session training runs include a CPU neural transition expert, trained on future observable price/volume/volatility states and calibrated on a separate chronological block. It produces joint return-path scenarios and an immutable research probability. See [neural world model](docs/neural-world.md). Old model bundles are not retroactively retrained.
