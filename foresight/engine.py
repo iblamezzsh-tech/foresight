@@ -239,6 +239,7 @@ def forecast_panel(bundle,data):
         if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
+        if bundle["stack_weights"]=={"neutral":1.0}: reasons.append("neutral_expert_only")
         bin_index=min(int(p[i]*10),9)
         empirical=bundle.get("probability_support",{}).get(str(bin_index))
         if empirical is None or empirical["count"]<30 or abs(empirical["observed_frequency"]-empirical["mean_probability"])>.15:

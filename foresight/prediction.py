@@ -17,7 +17,7 @@ from threadpoolctl import threadpool_limits
 
 from .core import EVENT_FEATURES, MARKET_FEATURES, features, metrics
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 SEED = 42
 EXTRA_FEATURES = [
     "ret10", "ret60", "vol5", "vol_ratio", "drawdown20",

@@ -4,7 +4,7 @@ import pandas as pd
 from foresight.__main__ import demo
 from foresight.intelligence import panel
 from foresight.context import context_complete, split_context
-from foresight.stacking import fit_short_expert, short_prediction
+from foresight.stacking import fit_short_expert, short_prediction, learn_stack, EXPERTS
 from foresight.core import features
 from foresight.sessions import target_session
 
@@ -48,6 +48,14 @@ class V06Tests(unittest.TestCase):
         p=short_prediction(state,eligible.iloc[1000:1020])
         self.assertTrue(np.isfinite(p).all())
         self.assertTrue(((p>0)&(p<1)).all())
+
+    def test_neutral_expert_can_win(self):
+        y=np.tile([0,1],100)
+        frame=pd.DataFrame({"date":pd.bdate_range("2020-01-01",periods=len(y)),"target":y})
+        pred={k:np.full(len(y),.75) for k in EXPERTS}
+        pred["neutral"]=np.full(len(y),.5)
+        weights,_=learn_stack(frame,pred)
+        self.assertEqual(weights,{"neutral":1.})
 
     def test_invalid_context(self):
         p=self.p.copy()

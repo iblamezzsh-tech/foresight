@@ -20,8 +20,10 @@ def market(symbols, start, end=None):
     import yfinance as yf
     chunks = []
     for symbol in sorted(set(s.upper() for s in symbols)):
-        # End is exclusive. Avoid treating an incomplete current session as closed.
-        end_date = end or pd.Timestamp.now(tz="America/New_York").date().isoformat()
+        # End is exclusive. Include the latest completed session, even on
+        # its own calendar date, but never request an incomplete current bar.
+        from .sessions import latest_completed
+        end_date = end or (latest_completed()+pd.Timedelta(days=1)).date().isoformat()
         data = yf.Ticker(symbol).history(start=start, end=end_date,
                                           auto_adjust=True, raise_errors=True)
         if data.empty:
