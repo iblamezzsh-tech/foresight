@@ -63,3 +63,28 @@ def resume(config,bundle,origin):
     if info["id"]!=job["snapshot"]:raise ValueError("Checkpoint snapshot mismatch")
     return autonomous_audit(read_prices(io.BytesIO(raw)),config["ledger"],bundle["model_id"],origin,
          job["cutoff"],config["continual_research"]["output_dir"])
+
+def recover_pending(config,bundle,limit=2):
+    """Recover older checkpoints without reissuing any forecast."""
+    if not config.get("continual_research"):return []
+    from .ledger import connect
+    db=connect(config["ledger"])
+    try:
+        rows=db.execute("""SELECT p.origin FROM policy_decisions p WHERE p.model_id=? AND p.policy='lifecycle_research_v1'
+          AND NOT EXISTS(SELECT 1 FROM policy_decisions q WHERE q.model_id=p.model_id AND q.origin=p.origin AND q.policy='lifecycle_research_done_v1')
+          ORDER BY p.origin LIMIT ?""",(bundle["model_id"],limit)).fetchall()
+    finally:db.close()
+    result=[]
+    for (origin,) in rows:
+        try:
+            r=resume(config,bundle,origin)
+            if r["status"] in {"research_completed","already_researched","monitor","collect_experience","insufficient_research_history"}:
+                db=connect(config["ledger"])
+                try:
+                    with db:db.execute("INSERT OR IGNORE INTO policy_decisions VALUES(?,?,?,?,?)",
+                        (bundle["model_id"],origin,"lifecycle_research_done_v1",r["status"],json.dumps(r,sort_keys=True,allow_nan=False)))
+                finally:db.close()
+            result.append({"origin":origin,**r})
+        except Exception as exc:
+            result.append({"origin":origin,"status":"research_failed_after_record","error_type":type(exc).__name__})
+    return result

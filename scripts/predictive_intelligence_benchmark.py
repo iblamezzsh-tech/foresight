@@ -47,11 +47,15 @@ def main():
         prices=read_prices(a.prices);cal=a.calibration_start;hold=a.holdout_start
     output=Path(a.out);output.mkdir(parents=True,exist_ok=True)
     data=prices.sort_values(["symbol","date"]).to_csv(index=False).encode()
+    attempt=None
+    if not a.synthetic:
+        from foresight.experiment_history import audit_attempt
+        attempt=audit_attempt("predictive_intelligence_v3",hold,prices.date.max())
     # Pin exact normalized vendor snapshot for reproducible research.
     (output/"prices.csv").write_bytes(data)
     result={"source":"synthetic" if a.synthetic else "yfinance_adjusted_historical" if a.real_market else "user_csv",
             "prices_sha256":hashlib.sha256(data).hexdigest(),"symbols":sorted(prices.symbol.unique()),
-            "calibration_start":cal,"holdout_start":hold,
+            "calibration_start":cal,"holdout_start":hold,"experiment_attempt":attempt,
             "scope":"retrospective_exploratory_not_independent_or_prospective",
             "integrated":benchmark(prices,cal,hold),
             "continual":run(prices,hold,max_blocks=8),

@@ -17,7 +17,7 @@ from .core import read_prices
 from .ledger import connect,record,settle
 from .registry import load
 from .sessions import latest_completed,origin_window_open
-from .lifecycle import attach_feedback, request, resume
+from .lifecycle import attach_feedback, request, recover_pending
 
 def plan_for_day(plan,day):
     jobs=copy.deepcopy(plan)
@@ -33,7 +33,10 @@ def cycle(config):
     latest=latest_completed(now)
     day=latest.date().isoformat()
     if not origin_window_open(latest,now):
-        return {"status":"outside_origin_window","origin":day}
+        recovery=[]
+        if config.get("continual_research"):
+            recovery=recover_pending(config,load(config["registry"],config["model_id"]))
+        return {"status":"outside_origin_window","origin":day,"recovery":recovery}
     bundle=load(config["registry"],config["model_id"])
     if bundle["synthetic"] or bundle["horizon"]!=3:
         raise ValueError("Autonomous research requires a real three-session model")
@@ -48,11 +51,8 @@ def cycle(config):
     if existing:
         if {r[0] for r in existing}!=set(bundle["data_universe"]):
             raise ValueError("Partial existing primary cohort; do not backfill")
-        try:
-            research=resume(config,bundle,day)
-        except Exception as exc:
-            research={"status":"research_failed_after_record","error_type":type(exc).__name__}
-        return {"status":"already_recorded","origin":day,"continual_research":research}
+        recovery=recover_pending(config,bundle)
+        return {"status":"already_recorded","origin":day,"recovery":recovery}
     w=Warehouse(config["warehouse"])
     maintenance=None
     if config.get("maintenance"):
@@ -93,10 +93,7 @@ def cycle(config):
     stats=record(ledger,result,bundle)
     research=None
     if config.get("continual_research"):
-        try:
-            research=resume(config,bundle,day)
-        except Exception as exc:
-            research={"status":"research_failed_after_record","error_type":type(exc).__name__}
+        research=recover_pending(config,bundle)
     return {"status":"recorded","continual_research":research,"origin":day,"collection":collection,"settlement":settlement,
             "maintenance":maintenance,"information_capture":information,
             "ledger":stats,"bandit":result["bandit"],"forecast":result}

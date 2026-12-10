@@ -23,6 +23,8 @@ jobs:
         if: always()
         with:
           name: predictive-v3-retrospective
-          path: artifacts/predictive-v3/
+          path: |
+            artifacts/predictive-v3/
+            artifacts/experiments.sqlite
           if-no-files-found: ignore
           retention-days: 14

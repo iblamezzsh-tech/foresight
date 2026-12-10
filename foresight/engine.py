@@ -134,14 +134,28 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                   "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"temporal":temporal}
     early_p,_=stacked_probability(intermediate,early)
     late_p,_=stacked_probability(intermediate,late)
-    calibrator,calibration_policy,calibration_scores=fit_calibration_policy(early,late,early_p,late_p)
+    # Keep reference selection independent of the later cognitive gate.
+    independent=False
+    if horizon==3 and early.date.nunique()>=100 and late.date.nunique()>=90:
+        rf,rs=calibration_parts(early)
+        cf,cg=calibration_parts(late)
+        independent=(rf.target.nunique()==2 and cf.date.nunique()>=cognition.MIN_FIT_DATES and cg.date.nunique()>=cognition.MIN_GATE_DATES)
+    if independent:
+        raw_early=pd.Series(early_p,index=early.index)
+        ref_select=rs
+        ref_select_p=raw_early.loc[rs.index].to_numpy()
+        calibrator,calibration_policy,calibration_scores=fit_calibration_policy(rf,rs,raw_early.loc[rf.index].to_numpy(),ref_select_p)
+    else:
+        ref_select=late;ref_select_p=late_p
+        calibrator,calibration_policy,calibration_scores=fit_calibration_policy(early,late,early_p,late_p)
     from .stacking import apply_calibration
     early_cal=apply_calibration(early_p,calibrator,calibration_policy)
     late_cal=apply_calibration(late_p,calibrator,calibration_policy)
     intermediate["replay_start"]=cal_start.date().isoformat()
     # Frozen base experts generate the replay; no early/late labels fit them.
     replay_frame,replays=online_candidates(intermediate,data)
-    online_policy,online_scores=choose_online(replay_frame,replays,late,late_cal)
+    selection_p=apply_calibration(ref_select_p,calibrator,calibration_policy)
+    online_policy,online_scores=choose_online(replay_frame,replays,ref_select,selection_p)
     if online_policy!="static":
         early_cal,*_=extract_online(replay_frame,replays[online_policy],early)
         late_cal,*_=extract_online(replay_frame,replays[online_policy],late)
@@ -152,7 +166,15 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
         raw,hashes=research.inputs(research_dir)
         shadow=research.fit(prices,train,raw,cal_start,only_world=research_dir is None)
         cal_pred=research.predict(shadow,prices,cal,raw)
-        cognitive=cognition.fit(early,late,early_cal,late_cal,cal_pred,cal_pred,horizon)
+        if independent:
+            raw_late=pd.Series(late_cal,index=late.index)
+            cognitive=cognition.fit(cf,cg,raw_late.loc[cf.index].to_numpy(),raw_late.loc[cg.index].to_numpy(),cal_pred,cal_pred,horizon)
+            cognitive["reference_selection_end"]=ref_select.label_end.max().date().isoformat()
+            cognitive["validation_design"]="four_purged_development_blocks"
+        else:
+            cognitive=cognition.fit(early.iloc[:0],late,[],late_cal,{},cal_pred,horizon)
+            cognitive["reason"]="insufficient_independent_cognitive_blocks"
+            cognitive["validation_design"]="reference_fallback"
         early_cal,_=cognition.apply(cognitive,early,early_cal,cal_pred)
         late_cal,_=cognition.apply(cognitive,late,late_cal,cal_pred)
         research_test=research.predict(shadow,prices,test,raw)
@@ -235,7 +257,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                          "selected_features":bundle["selected_features"],
                          "feature_stability":{col:sum(col in fold["features"] for fold in audit)/len(audit) for col in cols}},
             "calibration":{"historical":{"calibration_start":cal_start.date().isoformat(),
-                          "calibration_rows":len(cal),"calibration_method":calibration_policy,"policy_selection_start":late.date.min().date().isoformat(),"policy_scores":calibration_scores},
+                          "calibration_rows":len(cal),"calibration_method":calibration_policy,"policy_selection_start":ref_select.date.min().date().isoformat(),"policy_scores":calibration_scores},
                            "holdout_reliability":reliability(test.target,p)},
             "distribution":{"model":dist,"baseline":base_dist,"static_baseline":static_dist,"passed":bool(distribution_ok),
                             "unified_policy":{"mode":unified["mode"],"recent":unified["recent"],"multiplier":unified["multiplier"],"negative_multiplier":unified.get("negative_multiplier",1.),
@@ -299,6 +321,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
         live_pred=research.predict(shadow,prices,keys,raw,cut)
     report.update(forecast_panel(bundle,data,live_pred))
     report["observation_cutoff"]=cut.isoformat()
+    report["receipt_evidence"]={"features":"observed_auxiliary_only" if pit_contract else "historical_vendor_bars","target":"legacy_adjusted_close","online_replay":"historical_label_maturity_not_receipt_certified"}
     if "research_shadow" in bundle:research.attach(report,shadow,live_pred)
     from .reasoning import attach as attach_reasoning
     from .lifecycle import annotate
@@ -416,6 +439,7 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
                 "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data,pred)}
         if "cognitive_core" in bundle:report["cognitive_core"]=bundle["cognitive_core"]
         report["observation_cutoff"]=cut.isoformat()
+        report["receipt_evidence"]={"features":"observed_auxiliary_only" if pit_manifest is not None else "historical_vendor_bars","target":"legacy_adjusted_close","online_replay":"historical_label_maturity_not_receipt_certified"}
         if pit_manifest is not None:report["pit_data"]={"contract":bundle["pit_contract"],"manifest":pit_manifest}
         report["research"]=research.catalog("no_registered_shadow_models")
         if "research_shadow" in bundle:

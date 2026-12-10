@@ -41,3 +41,11 @@ class LifecycleV4(unittest.TestCase):
     def test_checkpoint_missing_does_not_fabricate(self):
         with tempfile.TemporaryDirectory() as td:
             self.assertEqual(resume({"ledger":Path(td)/"db"},{"model_id":"m"},"2024-07-02")["status"],"no_research_checkpoint")
+
+    def test_attempt_consumes_retrospective_window(self):
+        from foresight.experiment_history import audit_attempt,reserve
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"experiments.db"
+            self.assertEqual(audit_attempt("a","2027-01-01","2027-03-01",path)["prior_overlapping_attempts"],0)
+            self.assertEqual(audit_attempt("b","2027-02-01","2027-04-01",path)["prior_overlapping_attempts"],1)
+            self.assertFalse(reserve(path,{"model_id":"x","horizon":3,"holdout_start":"2027-03-01","holdout_end":"2027-05-01"}))
