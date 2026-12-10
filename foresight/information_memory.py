@@ -14,11 +14,13 @@ from .information_semantics import canon,extract
 
 MEMORY_DAYS=180
 FLOW=("revenue","net_income","eps","operating_income","free_cash_flow")
+SURPRISE_METRICS=("eps","revenue","net_income","operating_margin","free_cash_flow","guidance_eps","guidance_revenue","cash","debt","assets","liabilities","equity","operating_income","capex","cpi","policy_rate","payrolls","gdp")
 COLUMNS=("memory_documents_30d","memory_events_30d","memory_active_days_30d",
          "memory_age_hours","memory_known","unique_story_count","near_copy_count",
          "cluster_truncated","late_consensus_count","early_consensus_count",
          "early_surprise_mean","early_surprise_known")+tuple(
-             k for m in FLOW for k in ("memory_growth_"+m,"memory_growth_known_"+m))
+             k for m in FLOW for k in ("memory_growth_"+m,"memory_growth_known_"+m))+tuple(
+             k for m in SURPRISE_METRICS for k in ("early_surprise_"+m,"early_known_"+m))
 
 def visible(rows,cutoff,days=MEMORY_DAYS):
     earliest=cutoff-pd.Timedelta(days=days)
@@ -75,7 +77,7 @@ def financial_growth(rows):
         if r["kind"] not in ("filing","earnings","release"):continue
         for (metric,period,unit),actual,_,_ in r["facts"]:
             interval=fiscal_interval(period)
-            if metric not in FLOW or interval is None:continue
+            if metric not in FLOW or interval is None or interval[1]>r["published"].date():continue
             if unit!=("USD/shares" if metric=="eps" else "USD"):continue
             values[(metric,unit,interval)].append((r["observed"],actual))
     result={}
@@ -102,7 +104,7 @@ def consensus(rows,groups):
     Avoid claiming surprise from a consensus attached after the initial
     release. Numeric conflicts are suppressed rather than averaged.
     """
-    early=late=0;surprises=[]
+    early=late=0;surprises=[];by_metric=defaultdict(list)
     # Merge only supplied event identities and conservative near-copy groups.
     # Never infer independent editorial lineage from clustering.
     parent=list(range(len(rows)))
@@ -134,10 +136,15 @@ def consensus(rows,groups):
             actuals={a for a,_,_ in items}
             if len(estimates)!=1 or len(actuals)!=1 or len(units[key[:2]])!=1:continue
             a,e=next(iter(actuals)),next(iter(estimates))
-            early+=1;surprises.append((a-e)/max(abs(a),abs(e),1e-12))
-    return dict(late_consensus_count=late,early_consensus_count=early,
+            early+=1;v=(a-e)/max(abs(a),abs(e),1e-12)
+            surprises.append(v);by_metric[key[0]].append(v)
+    result=dict(late_consensus_count=late,early_consensus_count=early,
                 early_surprise_mean=float(np.mean(surprises)) if surprises else 0.,
                 early_surprise_known=int(bool(surprises)))
+    for m in SURPRISE_METRICS:
+        result["early_surprise_"+m]=float(np.mean(by_metric[m])) if by_metric[m] else 0.
+        result["early_known_"+m]=int(bool(by_metric[m]))
+    return result
 
 def summarize(active,history,cutoff):
     old=visible(history,cutoff)

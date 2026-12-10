@@ -72,6 +72,9 @@ COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreem
 
 LEGACY_COLUMNS = tuple(COLUMNS)
 COLUMNS += list(memory.COLUMNS)
+# Old surprise features may use an estimate published after the first story.
+# New fitted models use only the strict first-release features instead.
+MODEL_COLUMNS=[c for c in COLUMNS if not c.startswith(("surprise_","known_"))]
 
 def stamp(value):
     if not isinstance(value, (str, pd.Timestamp)) and not hasattr(value, "tzinfo"):
@@ -339,7 +342,7 @@ def fit_base(frame):
                            max_features=8192, sublinear_tf=True)
     scaler = StandardScaler()
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
-    numeric=csr_matrix(scaler.fit_transform(frame[COLUMNS]))
+    numeric=csr_matrix(scaler.fit_transform(frame[MODEL_COLUMNS]))
     text=hstack([word.fit_transform(texts),char.fit_transform(texts)],format="csr")
     x=hstack([numeric,text],format="csr")
     from sklearn.decomposition import TruncatedSVD
@@ -369,7 +372,7 @@ def fit_base(frame):
 def predict_variants(state, frame):
     if state["version"] not in (VERSION,LEGACY_VERSION):
         raise ValueError("Unsupported information model version")
-    columns=list(LEGACY_COLUMNS) if state["version"]==LEGACY_VERSION else COLUMNS
+    columns=list(LEGACY_COLUMNS) if state["version"]==LEGACY_VERSION else MODEL_COLUMNS
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
     numeric=csr_matrix(state["scaler"].transform(frame[columns]))
     text=hstack([state["word"].transform(texts),state["char"].transform(texts)],format="csr")

@@ -29,6 +29,9 @@ class MemoryTests(unittest.TestCase):
         s=info.evidence_summary([a,b],"2024-07-02T20:00:00Z")
         self.assertEqual(s["late_consensus_count"],1)
         self.assertEqual(s["early_surprise_known"],0)
+        self.assertEqual(s["early_known_revenue"],0)
+        self.assertNotIn("surprise_revenue",info.MODEL_COLUMNS)
+        self.assertIn("early_surprise_revenue",info.MODEL_COLUMNS)
 
     def test_fiscal_memory_and_future_revision(self):
         a=row("old",kind="filing",published_at="2024-04-01T14:00:00Z",observed_at="2024-04-01T14:01:00Z",
