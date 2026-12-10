@@ -95,7 +95,7 @@ def features(prices, events=None, horizon=7):
                 window = news.loc[(news.available_on <= date)
                                   & (news.available_on > date - pd.Timedelta(days=7))]
                 means.append(window.value.mean())
-                counts.append(len(window) if not news.empty else np.nan)
+                counts.append(len(window) if (news.available_on <= date).any() else np.nan)
             g["news_mean7"], g["news_count7"] = means, counts
         result.append(g)
     return pd.concat(result, ignore_index=True).replace([np.inf, -np.inf], np.nan)
