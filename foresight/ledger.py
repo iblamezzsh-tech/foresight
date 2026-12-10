@@ -57,6 +57,7 @@ def record(path,report,bundle):
     baseline_inserted=0
     expert_inserted=0
     research_inserted=0
+    bandit_inserted=0
     try:
         with db:
             for f in report["forecasts"]:
@@ -82,6 +83,12 @@ def record(path,report,bundle):
                         if entry["status"]!="shadow_prediction" or entry["p_up"] is None:
                             raise ValueError("Invalid shadow research status")
                         entries.append((bundle["model_id"]+":research:"+name,entry["p_up"],"research","research"))
+                if "bandit_shadow" in f:
+                    b=f["bandit_shadow"]
+                    from .bandit import POLICY
+                    if b["policy"]!=POLICY or b["weight"]!=0 or b["action"] not in f.get("expert_probabilities",{}) or b["p_up"]!=f["expert_probabilities"][b["action"]]:
+                        raise ValueError("Invalid bandit shadow")
+                    entries.append((bundle["model_id"]+":policy:"+POLICY,b["p_up"],"research","bandit"))
                 for mid,p,status,category in entries:
                     key=(mid,f["symbol"],latest,bundle["horizon"])
                     current=(p,f["reference_close"],target,status)
@@ -97,10 +104,11 @@ def record(path,report,bundle):
                     if category=="baseline": baseline_inserted+=1
                     elif category=="expert": expert_inserted+=1
                     elif category=="research": research_inserted+=1
+                    elif category=="bandit": bandit_inserted+=1
                     else: inserted+=1
     finally:
         db.close()
-    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"origin":latest}
+    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"bandit_inserted":bandit_inserted,"origin":latest}
 
 def settle(path,prices):
     validate_sessions(prices)

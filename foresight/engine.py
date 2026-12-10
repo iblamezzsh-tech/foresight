@@ -257,7 +257,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     if "research_shadow" in bundle:
         keys=data.loc[data.date==data.date.max(),["symbol","date"]]
         research.attach(report,shadow,research.predict(shadow,prices,keys,raw,pd.Timestamp.now(tz="UTC")))
-    return report
+    from .reasoning import attach as attach_reasoning
+    return attach_reasoning(report)
 
 def forecast_panel(bundle,data):
     latest_date=data.date.max()
@@ -339,4 +340,5 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
             pred=research.predict(shadow,prices,keys,raw,pd.Timestamp.now(tz="UTC"))
             report["research"]={"schema":research.SCHEMA,"mode":"shadow_only","experts":shadow["status"],"input_hashes":hashes}
             research.attach(report,shadow,pred)
-        return report
+        from .reasoning import attach as attach_reasoning
+        return attach_reasoning(report)
