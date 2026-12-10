@@ -16,10 +16,11 @@ from threadpoolctl import threadpool_limits
 
 from .prediction import before, dates_of, evaluate, reliability, paired_block_ci, fingerprint, VERSION
 from .sessions import validate_sessions, latest_completed, target_session
-from .intelligence import panel, select_nested, fit_family, raw_predictions, combine, fit_calibrator, probability, selected_features
+from .intelligence import panel, select_nested, fit_family, raw_predictions, combine, fit_calibrator, probability, selected_features, stacked_probability
 from .distribution import fit_distribution, predict_distribution, distribution_metrics
 from .diagnostics import reference_profile, support, sensitivity, drift_report
 from .evaluation import conditional_metrics, decision_diagnostics, date_scores, probability_support
+from .stacking import fit_baselines, baseline_predictions, calibration_parts, fit_calibration_policy
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -104,13 +105,19 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None,holdout_start=None
     data,cols=panel(prices,events,horizon)
     eligible=data.dropna(subset=["ret60","vol20","target","label_end","future_return"])
     train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
-    recipes,weights,regimes,inner_scores,audit=select_nested(train,cols)
+    recipes,weights,regimes,inner_scores,audit,stack,stack_audit=select_nested(train,cols)
     models=fit_family(train,cols,recipes)
-    pcal,_=combine(raw_predictions(models,cal,cols),regimes,weights,cal)
-    calibrator=fit_calibrator(pcal,cal.target.astype(int).to_numpy())
-    return_models,padding,base_q=fit_distribution(train,cal,cols)
+    early,late=calibration_parts(cal)
+    base_state=fit_baselines(train)
+    intermediate={"models":models,"features":cols,"weights":weights,"regime_weights":regimes,
+                  "stack_weights":stack,"baseline_state":base_state}
+    early_p,_=stacked_probability(intermediate,early)
+    late_p,_=stacked_probability(intermediate,late)
+    calibrator,calibration_policy,calibration_scores=fit_calibration_policy(early,late,early_p,late_p)
+    return_models,padding,base_q=fit_distribution(train,early,late,cols,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
+            "stack_weights":stack,"baseline_state":base_state,"calibration_policy":calibration_policy,
             "return_models":return_models,"interval_padding":padding,
             "profile":reference_profile(train,cols),
             "event_features":bool(events is not None and not events.empty),
@@ -124,16 +131,21 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None,holdout_start=None
             "holdout_end":test.label_end.max().date().isoformat()}
     p,spread=probability(bundle,test)
     q,mean=predict_distribution(bundle,test)
-    baseline=baselines(train,test)
-    bundle["probability_support"]=probability_support(test.target,p)
+    baseline=baseline_predictions(base_state,test)
+    # Policy support is estimated on development calibration only, never the final holdout.
+    policy_p,_=probability(bundle,late)
+    bundle["probability_support"]=probability_support(late.target,policy_p)
     bundle["model_version_context"]="historical research; no trading signal"
-    approved,score,scores,intervals=gate(test,p,baseline,horizon,calibrator is not None)
+    approved,score,scores,intervals=gate(test,p,baseline,horizon,True)
     dist=distribution_metrics(test.future_return,q,mean)
-    base_dist=distribution_metrics(test.future_return,np.tile(base_q,(len(test),1)),
+    from .distribution import reference_predictions
+    ref_q,ref_mean=reference_predictions(return_models,test,horizon)
+    base_dist=distribution_metrics(test.future_return,ref_q,ref_mean)
+    static_dist=distribution_metrics(test.future_return,np.tile(base_q,(len(test),1)),
                                    np.full(len(test),train.future_return.mean()))
     # Empirical interval performance must be adequate; thresholds are fixed,
     # exploratory and conservative rather than optimized trading rules.
-    distribution_ok=dist["coverage90"]>=.85 and dist["interval_score"]<base_dist["interval_score"]
+    distribution_ok=dist["coverage90"]>=.85 and dist["interval_score"]<min(base_dist["interval_score"],static_dist["interval_score"])
     bundle["historical_evidence"]=bool(approved and registry is not None)
     bundle["distribution_evidence"]=bool(distribution_ok)
     bundle["prices_sha256"]=fingerprint(prices)
@@ -155,14 +167,15 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None,holdout_start=None
             "train_rows":len(train),"test_rows":len(test),"final_train_rows":len(train),
             "metrics":{"model":score,"baseline":scores["historical"],"baselines":scores},
             "selection":{"weights":weights,"regime_weights":regimes,"recipes":recipes,
-                         "inner_log_loss":inner_scores,"outer_folds":audit,
+                         "inner_log_loss":inner_scores,"outer_folds":audit,"stack_weights":stack,"stack_audit":stack_audit,
                          "selection_end":train.date.max().date().isoformat(),
                          "selected_features":bundle["selected_features"],
                          "feature_stability":{col:sum(col in fold["features"] for fold in audit)/len(audit) for col in cols}},
             "calibration":{"historical":{"calibration_start":cal_start.date().isoformat(),
-                          "calibration_rows":len(cal),"calibration_method":"sigmoid" if calibrator is not None else "identity_fallback"},
+                          "calibration_rows":len(cal),"calibration_method":calibration_policy,"policy_selection_start":late.date.min().date().isoformat(),"policy_scores":calibration_scores},
                            "holdout_reliability":reliability(test.target,p)},
-            "distribution":{"model":dist,"baseline":base_dist,"passed":bool(distribution_ok),
+            "distribution":{"model":dist,"baseline":base_dist,"static_baseline":static_dist,"passed":bool(distribution_ok),
+                            "blend_weight":return_models["blend_weight"],
                             "nominal_coverage":.9,"padding":padding},
             "evidence":{"passed":bool(approved),"reason":"historical_evidence_only" if approved else "no_robust_baseline_advantage",
                         "paired_brier":intervals,"familywise_alpha":.05,
@@ -233,7 +246,7 @@ def forecast_panel(bundle,data):
                     "expected_return":float(mean[i]),"median_return":float(q[i,1]),
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
-                    "historical_probability_bin":empirical,
+                    "development_probability_bin":empirical,
                     "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]),
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,

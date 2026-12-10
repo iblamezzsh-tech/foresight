@@ -174,12 +174,14 @@ def learn_weights(oof):
 
 
 def select_nested(frame, cols):
+    from .stacking import fit_baselines, baseline_predictions
     rows=[]; audit=[]
     for train, valid in folds(frame, count=3):
         selected, _ = tune(train,cols)
         fit = fit_family(train,cols,selected)
         p=raw_predictions(fit,valid,cols)
-        rows.append(valid[["date","symbol","target","regime"]].assign(**p))
+        baselines=baseline_predictions(fit_baselines(train),valid)
+        rows.append(valid[["date","symbol","target","regime","label_end"]].assign(**p,**baselines))
         audit.append({"train_label_end": train.label_end.max().date().isoformat(),
                       "validation_start": valid.date.min().date().isoformat(),
                       "validation_end": valid.date.max().date().isoformat(),
@@ -187,7 +189,25 @@ def select_nested(frame, cols):
     oof=pd.concat(rows,ignore_index=True)
     weights, regimes=learn_weights(oof)
     final, scores=tune(frame,cols)
-    return final, weights, regimes, scores, audit
+    from .stacking import learn_stack
+    # Cross-fit family mixing weights from earlier outer folds only. First
+    # fold uses equal weights; later folds use matured prior OOF labels.
+    blocks=[]
+    for i,part in enumerate(rows):
+        history=pd.concat(rows[:i],ignore_index=True) if i else None
+        if history is not None:
+            # Retain only labels strictly mature before the new fold; the
+            # original rows include the label end in the private OOF frame.
+            history=history.loc[history.label_end<part.date.min()]
+        if history is not None and len(history)>=50:
+            w,r=learn_weights(history)
+        else:
+            w,r={f:1/len(FAMILIES) for f in FAMILIES},{}
+        ensemble,_=combine({f:part[f].to_numpy() for f in FAMILIES},r,w,part)
+        blocks.append(part.assign(ensemble=ensemble))
+    stacked=pd.concat(blocks,ignore_index=True)
+    stack,stack_audit=learn_stack(stacked,{k:stacked[k].to_numpy() for k in ("ensemble","historical","ticker_prior","momentum","trailing_frequency")})
+    return final, weights, regimes, scores, audit, stack, stack_audit
 
 
 def combine(pred, regimes, weights, frame):
@@ -203,9 +223,16 @@ def fit_calibrator(p,y):
     return m if m.coef_[0,0]>0 else None
 
 
-def probability(bundle, frame):
+def stacked_probability(bundle, frame):
+    from .stacking import baseline_predictions, mix_experts
     raw, spread=combine(raw_predictions(bundle["models"],frame,bundle["features"]),
                         bundle["regime_weights"],bundle["weights"],frame)
-    cal=bundle["calibrator"]
-    p=raw if cal is None else cal.predict_proba(logit(raw))[:,1]
-    return clipped(p),spread
+    pred=baseline_predictions(bundle["baseline_state"],frame)
+    pred["ensemble"]=raw
+    p=mix_experts(pred,bundle["stack_weights"])
+    return p,spread*bundle["stack_weights"].get("ensemble",0.)
+
+def probability(bundle, frame):
+    from .stacking import apply_calibration
+    raw,spread=stacked_probability(bundle,frame)
+    return apply_calibration(raw,bundle["calibrator"],bundle["calibration_policy"]),spread
