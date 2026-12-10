@@ -33,6 +33,20 @@ class IntegrationContracts(unittest.TestCase):
         self.assertIn("information_v2",{x["source"] for x in r["facts"]})
         self.assertIn("cross_domain_disagreement",r["limitations"])
 
+    def test_archive_receipt_cutoff(self):
+        from foresight.research_hub import observed_archives
+        cut=pd.Timestamp("2024-07-03T18:00Z")
+        raw={"event":pd.DataFrame({"article_date":["2024-07-01"]}),
+             "filing":pd.DataFrame({"filing_date":["2024-07-01"]*2,
+                   "observed_at":["2024-07-02T21:00Z","2024-07-03T19:00Z"]}),
+             "earnings":pd.DataFrame({"date_pub":["2024-07-05"],
+                   "observed_at":["2024-07-03T17:00Z"]})}
+        out=observed_archives(raw,cut)
+        self.assertNotIn("event",out)
+        self.assertNotIn("earnings",out)
+        self.assertEqual(out["filing"].filing_date.tolist(),["2024-07-02"])
+        self.assertEqual(len(raw["filing"]),2)
+
     def test_pit_key_contract_and_missing(self):
         config={"provider":"v","mapping":{"X":"ID"}}
         c=config_contract(config,["X"])

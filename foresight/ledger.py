@@ -67,7 +67,12 @@ def record(path,report,bundle):
         raise ValueError("Only latest completed market session can enter prospective ledger")
     if bundle["holdout_end"]>=latest:
         raise ValueError("Prospective origin must be after the evaluated holdout")
+    symbols=[f["symbol"] for f in report["forecasts"]]
+    if not symbols or len(symbols)!=len(set(symbols)) or ("data_universe" in bundle and set(symbols)!=set(bundle["data_universe"])):
+        raise ValueError("Incomplete or duplicate forecast cohort")
     now=datetime.now(timezone.utc).isoformat()
+    if report.get("observation_cutoff") and (pd.Timestamp(report["observation_cutoff"])>pd.Timestamp(now) or not origin_window_open(latest,report["observation_cutoff"])):
+        raise ValueError("Invalid recorded forecast observation cutoff")
     if not origin_window_open(latest, now):
         raise ValueError("Forecast recording closes at next session open")
     db=connect(path)
