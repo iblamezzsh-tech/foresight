@@ -29,8 +29,10 @@ def main():
     p.add_argument("--out",default="artifacts/predictive-v3")
     p.add_argument("--research-dir",help="Real archived event/receipt inputs")
     p.add_argument("--require-all-experts",action="store_true")
+    p.add_argument("--archive-inputs",action="store_true",help="Collect bounded existing public research archives into temporary inputs")
     p.add_argument("--pit-config",help="Optional real observed warehouse config")
     a=p.parse_args()
+    if a.archive_inputs and (a.synthetic or a.research_dir):p.error("Archive collection requires real prices and no external research-dir")
     if a.synthetic:
         prices=synthetic();cal="2021-01-04";hold="2022-01-03"
     elif a.real_market:
@@ -64,10 +66,14 @@ def main():
         # Compare the actual production engine, not just a simplified world
         # reference. No registry/promotion: historical dates are consumed.
         from foresight.prediction import run_prediction
-        inputs=Path(a.research_dir) if a.research_dir else output/"research_inputs"
-        if not a.research_dir:inputs.mkdir(exist_ok=True)
+        from tempfile import TemporaryDirectory
         config=json.loads(Path(a.pit_config).read_text()) if a.pit_config else None
-        full=run_prediction(prices,horizon=3,holdout_start=hold,research_dir=inputs,pit_config=config)
+        with TemporaryDirectory(prefix="foresight-archives-") as tmp:
+            inputs=Path(a.research_dir) if a.research_dir else Path(tmp)
+            if a.archive_inputs:
+                from scripts.archive_inputs import collect
+                result["archive_inputs"]=collect(inputs,set(prices.loc[~prices.symbol.str.startswith("CTX:"),"symbol"]))
+            full=run_prediction(prices,horizon=3,holdout_start=hold,research_dir=inputs,pit_config=config)
         result["full_engine"]={k:full[k] for k in ("model_id","metrics","distribution","evidence","test_rows",
             "evaluation_keys_sha256","cognitive_core","research","holdout_start","holdout_end")}
         from foresight.expert_catalog import NAMES

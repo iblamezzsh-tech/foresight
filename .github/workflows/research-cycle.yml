@@ -1,6 +1,8 @@
 name: Foresight prospective research cycle
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '15 22 * * 1-5'
 permissions:
   contents: write
 concurrency:
@@ -8,6 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cycle:
+    if: github.event_name == 'workflow_dispatch' || vars.FORESIGHT_PROSPECTIVE_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:

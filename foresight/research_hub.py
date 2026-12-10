@@ -286,7 +286,10 @@ def evaluate_matched(state,pred,test,primary):
     reference=test[["symbol","date","target"]].copy()
     reference["primary"]=primary
     names=tuple(dict.fromkeys((*NAMES,*state["status"])))
+    common=set(zip(reference.symbol,reference.date)); union=set()
     for name in names:
+        keys=set(zip(pred[name].symbol,pred[name].date)) if name in pred else set()
+        common&=keys;union|=keys
         report={**state["status"].get(name,{"status":"unavailable","reason":"older_research_schema"}),"weight":0.}
         f=reference.merge(pred.get(name,pd.DataFrame(columns=["symbol","date","p"])),on=["symbol","date"],how="inner",validate="one_to_one") if name in pred else reference.iloc[:0]
         report.update({"test_rows":len(f),"coverage":len(f)/len(reference) if len(reference) else 0.})
@@ -303,6 +306,8 @@ def evaluate_matched(state,pred,test,primary):
             from .information_validation import diagnostics
             report["reliability"]=diagnostics(f.target,p)
         result["experts"][name]=report
+    result["joint_coverage"]={"all_experts_rows":len(common),"all_experts_dates":len({d for _,d in common}),
+        "any_expert_rows":len(union&set(zip(reference.symbol,reference.date))),"reference_rows":len(reference)}
     return result
 
 def attach(report,state,pred):
