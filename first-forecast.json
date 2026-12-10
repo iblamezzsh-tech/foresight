@@ -1,0 +1,1293 @@
+{
+  "version": "0.9.0",
+  "model_id": "b2a08f6413ca3637d657a4b3",
+  "horizon_sessions": 3,
+  "forecast_as_of": "2026-12-09",
+  "forecasts": [
+    {
+      "symbol": "AAPL",
+      "as_of": "2026-12-09",
+      "target_session": "2026-12-14",
+      "reference_close": 352.2699890136719,
+      "p_up": 0.5416235530229699,
+      "p_not_up": 0.45837644697703006,
+      "expected_return": 0.001997222355395737,
+      "median_return": 0.0017786994904957214,
+      "baseline_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5769217844854666,
+        "momentum": 0.5718939114825353,
+        "trailing_frequency": 0.5714285714285714
+      },
+      "expert_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5769217844854666,
+        "momentum": 0.5718939114825353,
+        "trailing_frequency": 0.5714285714285714,
+        "ensemble": 0.5475698023115455,
+        "short_context": 0.2876777174711905,
+        "temporal_linear": 0.6358616104393601,
+        "temporal_neural": 0.5587256468831758
+      },
+      "p_loss_3pct": 0.05729705587212876,
+      "p_gain_3pct": 0.07616581214385515,
+      "return_interval90": [
+        -0.03357622631710501,
+        0.03635107559115806
+      ],
+      "model_disagreement": 0.07978932006408986,
+      "regime": "downtrend",
+      "support": {
+        "outliers": [
+          "macro_yield2y",
+          "macro_yield10y",
+          "seq_relative_qqq_ret1_02",
+          "seq_relative_qqq_ret1_03",
+          "seq_relative_qqq_ret1_04"
+        ],
+        "unexpected_missing": [],
+        "outlier_fraction": 0.03816793893129771,
+        "observed_features": 131
+      },
+      "development_probability_bin": {
+        "lower": 0.5,
+        "upper": 0.6,
+        "count": 1284,
+        "mean_probability": 0.5538943925683504,
+        "observed_frequency": 0.5459501557632399
+      },
+      "sensitivity": [
+        {
+          "feature": "ctx_qqq_vol20",
+          "probability_delta": -0.01385763013348329
+        },
+        {
+          "feature": "macro_yield2y",
+          "probability_delta": -0.012614153533937134
+        },
+        {
+          "feature": "ctx_smh_vol20",
+          "probability_delta": 0.009127692201962523
+        },
+        {
+          "feature": "macro_yield3m",
+          "probability_delta": 0.008173810502882906
+        },
+        {
+          "feature": "macro_yield10y",
+          "probability_delta": -0.005504772798312407
+        },
+        {
+          "feature": "ctx_spy_ret5",
+          "probability_delta": 0.0045012043123393575
+        },
+        {
+          "feature": "ctx_spy_ret20",
+          "probability_delta": 0.0044373071474491654
+        },
+        {
+          "feature": "macro_slope10y_2y",
+          "probability_delta": -0.004371233221190152
+        }
+      ],
+      "group_sensitivity": [
+        {
+          "group": "stock_history",
+          "probability_delta": 0.0034756765087502473,
+          "features": 81
+        },
+        {
+          "group": "market_context",
+          "probability_delta": -0.0015793527715733946,
+          "features": 34
+        },
+        {
+          "group": "rates",
+          "probability_delta": -0.009499348435523358,
+          "features": 16
+        }
+      ],
+      "online_policy": "slow",
+      "online_weights": {
+        "historical": 0.1141617946061337,
+        "neutral": 0.16295059034186296,
+        "ticker_prior": 0.10938001016498654,
+        "momentum": 0.1168027421962534,
+        "trailing_frequency": 0.10458344762944784,
+        "ensemble": 0.0955441778531714,
+        "short_context": 0.07351635291634219,
+        "temporal_linear": 0.10179026455370228,
+        "temporal_neural": 0.12127061973809977
+      },
+      "matured_feedback_cohorts": 848,
+      "status": "abstain",
+      "abstention_reasons": [
+        "prospective_validation_required",
+        "no_robust_historical_advantage",
+        "distribution_not_validated",
+        "near_neutral_probability"
+      ]
+    },
+    {
+      "symbol": "AMZN",
+      "as_of": "2026-12-09",
+      "target_session": "2026-12-14",
+      "reference_close": 257.54998779296875,
+      "p_up": 0.5324765959137706,
+      "p_not_up": 0.4675234040862294,
+      "expected_return": 0.0037638178967746815,
+      "median_return": 0.0032074662133036555,
+      "baseline_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5447502027160296,
+        "momentum": 0.5622644213480948,
+        "trailing_frequency": 0.5142857142857142
+      },
+      "expert_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5447502027160296,
+        "momentum": 0.5622644213480948,
+        "trailing_frequency": 0.5142857142857142,
+        "ensemble": 0.5423386124050104,
+        "short_context": 0.35405221922466273,
+        "temporal_linear": 0.6072454784082032,
+        "temporal_neural": 0.5587747996461777
+      },
+      "p_loss_3pct": 0.19723643609887803,
+      "p_gain_3pct": 0.24959840433457997,
+      "return_interval90": [
+        -0.07406050692844655,
+        0.07483702924470623
+      ],
+      "model_disagreement": 0.058755791832187626,
+      "regime": "downtrend",
+      "support": {
+        "outliers": [
+          "macro_yield2y",
+          "macro_yield10y"
+        ],
+        "unexpected_missing": [],
+        "outlier_fraction": 0.015267175572519083,
+        "observed_features": 131
+      },
+      "development_probability_bin": {
+        "lower": 0.5,
+        "upper": 0.6,
+        "count": 1284,
+        "mean_probability": 0.5538943925683504,
+        "observed_frequency": 0.5459501557632399
+      },
+      "sensitivity": [
+        {
+          "feature": "ctx_qqq_vol20",
+          "probability_delta": -0.014515964857167218
+        },
+        {
+          "feature": "macro_yield2y",
+          "probability_delta": -0.013299596686382475
+        },
+        {
+          "feature": "ctx_smh_vol20",
+          "probability_delta": 0.009285405191337137
+        },
+        {
+          "feature": "macro_yield3m",
+          "probability_delta": 0.008996820124952398
+        },
+        {
+          "feature": "macro_yield10y",
+          "probability_delta": -0.0060018099095852095
+        },
+        {
+          "feature": "ctx_spy_ret20",
+          "probability_delta": 0.005067302133746621
+        },
+        {
+          "feature": "ctx_spy_ret5",
+          "probability_delta": 0.004831872950301963
+        },
+        {
+          "feature": "macro_slope10y_2y",
+          "probability_delta": -0.0046542707523551385
+        }
+      ],
+      "group_sensitivity": [
+        {
+          "group": "stock_history",
+          "probability_delta": -0.0013238486702856767,
+          "features": 81
+        },
+        {
+          "group": "market_context",
+          "probability_delta": -0.002559990930874334,
+          "features": 34
+        },
+        {
+          "group": "rates",
+          "probability_delta": -0.010127721566022818,
+          "features": 16
+        }
+      ],
+      "online_policy": "slow",
+      "online_weights": {
+        "historical": 0.1141617946061337,
+        "neutral": 0.16295059034186296,
+        "ticker_prior": 0.10938001016498654,
+        "momentum": 0.1168027421962534,
+        "trailing_frequency": 0.10458344762944784,
+        "ensemble": 0.0955441778531714,
+        "short_context": 0.07351635291634219,
+        "temporal_linear": 0.10179026455370228,
+        "temporal_neural": 0.12127061973809977
+      },
+      "matured_feedback_cohorts": 848,
+      "status": "abstain",
+      "abstention_reasons": [
+        "prospective_validation_required",
+        "no_robust_historical_advantage",
+        "distribution_not_validated",
+        "near_neutral_probability"
+      ]
+    },
+    {
+      "symbol": "GOOGL",
+      "as_of": "2026-12-09",
+      "target_session": "2026-12-14",
+      "reference_close": 282.5400085449219,
+      "p_up": 0.5294472748993403,
+      "p_not_up": 0.4705527251006597,
+      "expected_return": 0.004301935489004876,
+      "median_return": 0.003885370695424743,
+      "baseline_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5479673608929733,
+        "momentum": 0.563865588945754,
+        "trailing_frequency": 0.45714285714285713
+      },
+      "expert_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5479673608929733,
+        "momentum": 0.563865588945754,
+        "trailing_frequency": 0.45714285714285713,
+        "ensemble": 0.5735499808877207,
+        "short_context": 0.35754457346284835,
+        "temporal_linear": 0.5988786288413335,
+        "temporal_neural": 0.5589464535525334
+      },
+      "p_loss_3pct": 0.23527636255032985,
+      "p_gain_3pct": 0.28954147846057676,
+      "return_interval90": [
+        -0.08971334510542057,
+        0.0906539869863622
+      ],
+      "model_disagreement": 0.06297013311218648,
+      "regime": "downtrend",
+      "support": {
+        "outliers": [
+          "macro_yield2y",
+          "macro_yield10y"
+        ],
+        "unexpected_missing": [],
+        "outlier_fraction": 0.015267175572519083,
+        "observed_features": 131
+      },
+      "development_probability_bin": {
+        "lower": 0.5,
+        "upper": 0.6,
+        "count": 1284,
+        "mean_probability": 0.5538943925683504,
+        "observed_frequency": 0.5459501557632399
+      },
+      "sensitivity": [
+        {
+          "feature": "ctx_qqq_vol20",
+          "probability_delta": -0.013500016114595836
+        },
+        {
+          "feature": "macro_yield2y",
+          "probability_delta": -0.013159263801853949
+        },
+        {
+          "feature": "ctx_smh_vol20",
+          "probability_delta": 0.009388728360134158
+        },
+        {
+          "feature": "macro_yield3m",
+          "probability_delta": 0.00884497572977272
+        },
+        {
+          "feature": "horizon_up_rate60",
+          "probability_delta": -0.008611566800318049
+        },
+        {
+          "feature": "macro_yield10y",
+          "probability_delta": -0.005990173081966144
+        },
+        {
+          "feature": "ctx_spy_ret20",
+          "probability_delta": 0.005102858005338606
+        },
+        {
+          "feature": "ctx_spy_ret5",
+          "probability_delta": 0.004782542469732087
+        }
+      ],
+      "group_sensitivity": [
+        {
+          "group": "stock_history",
+          "probability_delta": -0.004649067715956634,
+          "features": 81
+        },
+        {
+          "group": "market_context",
+          "probability_delta": -0.0021450437202462647,
+          "features": 34
+        },
+        {
+          "group": "rates",
+          "probability_delta": -0.010172185262343203,
+          "features": 16
+        }
+      ],
+      "online_policy": "slow",
+      "online_weights": {
+        "historical": 0.1141617946061337,
+        "neutral": 0.16295059034186296,
+        "ticker_prior": 0.10938001016498654,
+        "momentum": 0.1168027421962534,
+        "trailing_frequency": 0.10458344762944784,
+        "ensemble": 0.0955441778531714,
+        "short_context": 0.07351635291634219,
+        "temporal_linear": 0.10179026455370228,
+        "temporal_neural": 0.12127061973809977
+      },
+      "matured_feedback_cohorts": 848,
+      "status": "abstain",
+      "abstention_reasons": [
+        "prospective_validation_required",
+        "no_robust_historical_advantage",
+        "distribution_not_validated",
+        "near_neutral_probability"
+      ]
+    },
+    {
+      "symbol": "META",
+      "as_of": "2026-12-09",
+      "target_session": "2026-12-14",
+      "reference_close": 651.1699829101562,
+      "p_up": 0.5257894796732598,
+      "p_not_up": 0.47421052032674016,
+      "expected_return": 0.004013651467859148,
+      "median_return": 0.003907259158995756,
+      "baseline_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5474311678634827,
+        "momentum": 0.5562249624628928,
+        "trailing_frequency": 0.44285714285714284
+      },
+      "expert_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5474311678634827,
+        "momentum": 0.5562249624628928,
+        "trailing_frequency": 0.44285714285714284,
+        "ensemble": 0.5470480101925851,
+        "short_context": 0.37334327746508134,
+        "temporal_linear": 0.6007106243805173,
+        "temporal_neural": 0.5587115701317247
+      },
+      "p_loss_3pct": 0.23710526016337008,
+      "p_gain_3pct": 0.28754112169631396,
+      "return_interval90": [
+        -0.09021875049401994,
+        0.09116469153613778
+      ],
+      "model_disagreement": 0.060165228512601934,
+      "regime": "downtrend",
+      "support": {
+        "outliers": [
+          "macro_yield2y",
+          "macro_yield10y"
+        ],
+        "unexpected_missing": [],
+        "outlier_fraction": 0.015267175572519083,
+        "observed_features": 131
+      },
+      "development_probability_bin": {
+        "lower": 0.5,
+        "upper": 0.6,
+        "count": 1284,
+        "mean_probability": 0.5538943925683504,
+        "observed_frequency": 0.5459501557632399
+      },
+      "sensitivity": [
+        {
+          "feature": "ctx_qqq_vol20",
+          "probability_delta": -0.01452155847443315
+        },
+        {
+          "feature": "macro_yield2y",
+          "probability_delta": -0.013373401095116977
+        },
+        {
+          "feature": "horizon_up_rate60",
+          "probability_delta": -0.00979622841330241
+        },
+        {
+          "feature": "ctx_smh_vol20",
+          "probability_delta": 0.009416284804879105
+        },
+        {
+          "feature": "macro_yield3m",
+          "probability_delta": 0.009084846635080801
+        },
+        {
+          "feature": "macro_yield10y",
+          "probability_delta": -0.006026960749437427
+        },
+        {
+          "feature": "ctx_spy_ret20",
+          "probability_delta": 0.005219296254669548
+        },
+        {
+          "feature": "ctx_spy_ret5",
+          "probability_delta": 0.004897478728968396
+        }
+      ],
+      "group_sensitivity": [
+        {
+          "group": "stock_history",
+          "probability_delta": -0.009276265219031021,
+          "features": 81
+        },
+        {
+          "group": "market_context",
+          "probability_delta": -0.001696170682329523,
+          "features": 34
+        },
+        {
+          "group": "rates",
+          "probability_delta": -0.010159260185550023,
+          "features": 16
+        }
+      ],
+      "online_policy": "slow",
+      "online_weights": {
+        "historical": 0.1141617946061337,
+        "neutral": 0.16295059034186296,
+        "ticker_prior": 0.10938001016498654,
+        "momentum": 0.1168027421962534,
+        "trailing_frequency": 0.10458344762944784,
+        "ensemble": 0.0955441778531714,
+        "short_context": 0.07351635291634219,
+        "temporal_linear": 0.10179026455370228,
+        "temporal_neural": 0.12127061973809977
+      },
+      "matured_feedback_cohorts": 848,
+      "status": "abstain",
+      "abstention_reasons": [
+        "prospective_validation_required",
+        "no_robust_historical_advantage",
+        "distribution_not_validated",
+        "near_neutral_probability"
+      ]
+    },
+    {
+      "symbol": "MSFT",
+      "as_of": "2026-12-09",
+      "target_session": "2026-12-14",
+      "reference_close": 457.8900146484375,
+      "p_up": 0.5168742525368866,
+      "p_not_up": 0.48312574746311343,
+      "expected_return": 0.0022129017450200866,
+      "median_return": 0.002037326598759425,
+      "baseline_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.590326610222732,
+        "momentum": 0.5637323479847004,
+        "trailing_frequency": 0.4142857142857143
+      },
+      "expert_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.590326610222732,
+        "momentum": 0.5637323479847004,
+        "trailing_frequency": 0.4142857142857143,
+        "ensemble": 0.518410949834239,
+        "short_context": 0.3126269712718721,
+        "temporal_linear": 0.5587828572609185,
+        "temporal_neural": 0.5584779481670858
+      },
+      "p_loss_3pct": 0.16607447569044526,
+      "p_gain_3pct": 0.20190400489722132,
+      "return_interval90": [
+        -0.061392630822761536,
+        0.062036330817062474
+      ],
+      "model_disagreement": 0.0756122918907666,
+      "regime": "downtrend",
+      "support": {
+        "outliers": [
+          "relative_qqq_ret1",
+          "macro_yield2y",
+          "macro_yield10y",
+          "seq_relative_qqq_ret1_00",
+          "seq_relative_qqq_ret1_04"
+        ],
+        "unexpected_missing": [],
+        "outlier_fraction": 0.03816793893129771,
+        "observed_features": 131
+      },
+      "development_probability_bin": {
+        "lower": 0.5,
+        "upper": 0.6,
+        "count": 1284,
+        "mean_probability": 0.5538943925683504,
+        "observed_frequency": 0.5459501557632399
+      },
+      "sensitivity": [
+        {
+          "feature": "ctx_qqq_vol20",
+          "probability_delta": -0.014450695934832614
+        },
+        {
+          "feature": "macro_yield2y",
+          "probability_delta": -0.013073864573010519
+        },
+        {
+          "feature": "horizon_up_rate60",
+          "probability_delta": -0.012466340166243595
+        },
+        {
+          "feature": "ctx_smh_vol20",
+          "probability_delta": 0.008658336922660936
+        },
+        {
+          "feature": "macro_yield3m",
+          "probability_delta": 0.00836623963166172
+        },
+        {
+          "feature": "macro_yield10y",
+          "probability_delta": -0.005703986306564879
+        },
+        {
+          "feature": "ctx_spy_ret20",
+          "probability_delta": 0.0046924464101609775
+        },
+        {
+          "feature": "ctx_spy_ret5",
+          "probability_delta": 0.0046363500924603285
+        }
+      ],
+      "group_sensitivity": [
+        {
+          "group": "stock_history",
+          "probability_delta": -0.019908974101558452,
+          "features": 81
+        },
+        {
+          "group": "market_context",
+          "probability_delta": -0.004483512252312694,
+          "features": 34
+        },
+        {
+          "group": "rates",
+          "probability_delta": -0.00985681953866413,
+          "features": 16
+        }
+      ],
+      "online_policy": "slow",
+      "online_weights": {
+        "historical": 0.1141617946061337,
+        "neutral": 0.16295059034186296,
+        "ticker_prior": 0.10938001016498654,
+        "momentum": 0.1168027421962534,
+        "trailing_frequency": 0.10458344762944784,
+        "ensemble": 0.0955441778531714,
+        "short_context": 0.07351635291634219,
+        "temporal_linear": 0.10179026455370228,
+        "temporal_neural": 0.12127061973809977
+      },
+      "matured_feedback_cohorts": 848,
+      "status": "abstain",
+      "abstention_reasons": [
+        "prospective_validation_required",
+        "no_robust_historical_advantage",
+        "distribution_not_validated",
+        "near_neutral_probability"
+      ]
+    },
+    {
+      "symbol": "NVDA",
+      "as_of": "2026-12-09",
+      "target_session": "2026-12-14",
+      "reference_close": 132.82000732421875,
+      "p_up": 0.5092620135349756,
+      "p_not_up": 0.4907379864650244,
+      "expected_return": 0.007566215234641007,
+      "median_return": 0.005133899133254766,
+      "baseline_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5844284868983352,
+        "momentum": 0.5269995445853696,
+        "trailing_frequency": 0.37142857142857144
+      },
+      "expert_probabilities": {
+        "historical": 0.5653042688465032,
+        "neutral": 0.5,
+        "ticker_prior": 0.5844284868983352,
+        "momentum": 0.5269995445853696,
+        "trailing_frequency": 0.37142857142857144,
+        "ensemble": 0.5467555440995493,
+        "short_context": 0.2676017386644686,
+        "temporal_linear": 0.5819935561758249,
+        "temporal_neural": 0.5588477364994041
+      },
+      "p_loss_3pct": 0.39105683296431637,
+      "p_gain_3pct": 0.4296898239201356,
+      "return_interval90": [
+        -0.26238686274441936,
+        0.2651379815642143
+      ],
+      "model_disagreement": 0.0909859028015083,
+      "regime": "downtrend",
+      "support": {
+        "outliers": [
+          "vol20",
+          "ret60",
+          "relative_ret5",
+          "relative_ret20",
+          "ret40",
+          "drawdown60",
+          "trend20_60",
+          "relative_ret60",
+          "horizon_return_mean60",
+          "gap_mean5",
+          "range_vol20",
+          "relative_qqq_ret20",
+          "macro_yield2y",
+          "macro_yield10y",
+          "seq_ret1_11"
+        ],
+        "unexpected_missing": [],
+        "outlier_fraction": 0.11450381679389313,
+        "observed_features": 131
+      },
+      "development_probability_bin": {
+        "lower": 0.5,
+        "upper": 0.6,
+        "count": 1284,
+        "mean_probability": 0.5538943925683504,
+        "observed_frequency": 0.5459501557632399
+      },
+      "sensitivity": [
+        {
+          "feature": "horizon_up_rate60",
+          "probability_delta": -0.016503657829966545
+        },
+        {
+          "feature": "vol20",
+          "probability_delta": -0.015143243181477195
+        },
+        {
+          "feature": "ctx_qqq_vol20",
+          "probability_delta": -0.012908638460991995
+        },
+        {
+          "feature": "macro_yield2y",
+          "probability_delta": -0.011873988352524845
+        },
+        {
+          "feature": "ctx_smh_vol20",
+          "probability_delta": 0.008533672843166973
+        },
+        {
+          "feature": "gap_mean5",
+          "probability_delta": -0.00805256467207871
+        },
+        {
+          "feature": "macro_yield3m",
+          "probability_delta": 0.007566062139632512
+        },
+        {
+          "feature": "ma_ratio",
+          "probability_delta": 0.007093966775196581
+        }
+      ],
+      "group_sensitivity": [
+        {
+          "group": "stock_history",
+          "probability_delta": -0.027318651066629007,
+          "features": 81
+        },
+        {
+          "group": "market_context",
+          "probability_delta": -0.0036656098594098907,
+          "features": 34
+        },
+        {
+          "group": "rates",
+          "probability_delta": -0.008797737912053849,
+          "features": 16
+        }
+      ],
+      "online_policy": "slow",
+      "online_weights": {
+        "historical": 0.1141617946061337,
+        "neutral": 0.16295059034186296,
+        "ticker_prior": 0.10938001016498654,
+        "momentum": 0.1168027421962534,
+        "trailing_frequency": 0.10458344762944784,
+        "ensemble": 0.0955441778531714,
+        "short_context": 0.07351635291634219,
+        "temporal_linear": 0.10179026455370228,
+        "temporal_neural": 0.12127061973809977
+      },
+      "matured_feedback_cohorts": 848,
+      "status": "abstain",
+      "abstention_reasons": [
+        "prospective_validation_required",
+        "no_robust_historical_advantage",
+        "distribution_not_validated",
+        "near_neutral_probability"
+      ]
+    }
+  ],
+  "drift": {
+    "ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.075
+    },
+    "ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "ma_ratio": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.08333333333333333
+    },
+    "volume_ratio": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "ret10": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.075
+    },
+    "ret60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "vol5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "vol_ratio": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.03333333333333333
+    },
+    "drawdown20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.09166666666666666
+    },
+    "relative_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.08333333333333333
+    },
+    "relative_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.15
+    },
+    "universe_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "universe_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ret2": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.06666666666666667
+    },
+    "ret40": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.11666666666666667
+    },
+    "downside_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "volume_z20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "drawdown60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "trend20_60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.075
+    },
+    "relative_ret60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.15833333333333333
+    },
+    "universe_breadth": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "universe_vol_ratio": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "volatility_rank": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "momentum_rank": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "return_skew20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.06666666666666667
+    },
+    "return_autocorr20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "horizon_up_rate60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "horizon_return_mean60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.03333333333333333
+    },
+    "horizon_return_std60": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "relative_volume_rank": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "shock1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "shock3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "vol3_20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.025
+    },
+    "reversal3_20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "volume_pressure3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.03333333333333333
+    },
+    "recent_up_fraction10": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "overnight_gap": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.09166666666666666
+    },
+    "intraday_return": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.058333333333333334
+    },
+    "range_pct": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.03333333333333333
+    },
+    "close_location": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "range_ratio5_20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "gap_mean5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.13333333333333333
+    },
+    "intraday_mean5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.11666666666666667
+    },
+    "range_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.058333333333333334
+    },
+    "gap_reversal": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.08333333333333333
+    },
+    "intraday_pressure3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "ctx_hyg_ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_hyg_ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_hyg_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_hyg_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_hyg_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_qqq_ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "ctx_qqq_ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "ctx_qqq_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "ctx_qqq_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_qqq_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_smh_ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.2
+    },
+    "ctx_smh_ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.3
+    },
+    "ctx_smh_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.25
+    },
+    "ctx_smh_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.25
+    },
+    "ctx_smh_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_spy_ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "ctx_spy_ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_spy_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "ctx_spy_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_spy_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_tlt_ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_tlt_ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_tlt_ret5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_tlt_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_tlt_vol20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "relative_qqq_ret1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.13333333333333333
+    },
+    "relative_qqq_ret3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.10833333333333334
+    },
+    "relative_qqq_ret20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.15833333333333333
+    },
+    "ctx_credit_duration_proxy": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "ctx_semiconductor_relative": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.25
+    },
+    "macro_yield3m_change1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield3m_change3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield3m_change20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield3m": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield2y_change1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "macro_yield2y_change3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.1
+    },
+    "macro_yield2y_change20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield2y": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.5
+    },
+    "macro_yield10y_change1": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield10y_change3": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield10y_change20": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_yield10y": {
+      "missing_rate": 0.0,
+      "outside_training_range": 1.0
+    },
+    "macro_slope10y_2y": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_slope10y_2y_change5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_slope10y_3m": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "macro_slope10y_3m_change5": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.0
+    },
+    "seq_ret1_00": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "seq_ret1_01": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "seq_ret1_02": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "seq_ret1_03": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "seq_ret1_04": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.025
+    },
+    "seq_ret1_05": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "seq_ret1_06": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "seq_ret1_07": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "seq_ret1_08": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.041666666666666664
+    },
+    "seq_ret1_09": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "seq_ret1_10": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "seq_ret1_11": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "seq_volume_z20_00": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "seq_volume_z20_01": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "seq_volume_z20_02": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "seq_volume_z20_03": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.008333333333333333
+    },
+    "seq_volume_z20_04": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "seq_volume_z20_05": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.016666666666666666
+    },
+    "seq_intraday_return_00": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.025
+    },
+    "seq_intraday_return_01": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.025
+    },
+    "seq_intraday_return_02": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.025
+    },
+    "seq_intraday_return_03": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.025
+    },
+    "seq_intraday_return_04": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.03333333333333333
+    },
+    "seq_intraday_return_05": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.03333333333333333
+    },
+    "seq_overnight_gap_00": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "seq_overnight_gap_01": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.05
+    },
+    "seq_overnight_gap_02": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.058333333333333334
+    },
+    "seq_overnight_gap_03": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.06666666666666667
+    },
+    "seq_overnight_gap_04": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.06666666666666667
+    },
+    "seq_overnight_gap_05": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.09166666666666666
+    },
+    "seq_relative_qqq_ret1_00": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.11666666666666667
+    },
+    "seq_relative_qqq_ret1_01": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.10833333333333334
+    },
+    "seq_relative_qqq_ret1_02": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.11666666666666667
+    },
+    "seq_relative_qqq_ret1_03": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.10833333333333334
+    },
+    "seq_relative_qqq_ret1_04": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.10833333333333334
+    },
+    "seq_relative_qqq_ret1_05": {
+      "missing_rate": 0.0,
+      "outside_training_range": 0.11666666666666667
+    }
+  },
+  "drift_window_sessions": 20,
+  "excluded_stale_symbols": []
+}

@@ -1,0 +1,15 @@
+{
+  "source_run": 48491110803,
+  "source_artifact": 16374497837,
+  "source_commit": "50ad4845aaea747f35eb23582b6e21d3d48d8d75",
+  "model_id": "b2a08f6413ca3637d657a4b3",
+  "model_sha256": "70466799a58b6f353a75cc7ad2e5f2725b016f19b58ed59d4fd72d8da5d2228b",
+  "original_files_sha256": {
+    "benchmark.json": "7736bdd8ddead0b8e1c21861761169e6b75f017eae7fdaa96eeec7de31c0dee5",
+    "experience.db": "3d82eec5628fae11bdf57d0199fcd816e17a17e3eadb0913901b4452a05b84df",
+    "first-forecast.json": "577e2f1784174f7abec0a01dd8fde232269a48e7499d25b853b96334423ad8ad",
+    "registry/b2a08f6413ca3637d657a4b3/evaluation.json": "3abb2bff03c70cf218a8c3e943a453ec3cdc422878448c0c9481191a65896548",
+    "registry/b2a08f6413ca3637d657a4b3/manifest.json": "21fdd3d1b48f0296a50e7406bc5ed0039805a84a8dedc44e1f0be9e5e3383dd3",
+    "registry/b2a08f6413ca3637d657a4b3/model.joblib": "70466799a58b6f353a75cc7ad2e5f2725b016f19b58ed59d4fd72d8da5d2228b"
+  }
+}

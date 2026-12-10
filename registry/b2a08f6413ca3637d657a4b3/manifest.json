@@ -1,0 +1,11 @@
+{
+  "model_id": "b2a08f6413ca3637d657a4b3",
+  "version": "0.9.0",
+  "horizon": 3,
+  "holdout_start": "2026-01-02",
+  "holdout_end": "2026-11-30",
+  "fresh_holdout": true,
+  "artifact_sha256": "70466799a58b6f353a75cc7ad2e5f2725b016f19b58ed59d4fd72d8da5d2228b",
+  "historical_evidence": false,
+  "distribution_evidence": false
+}
