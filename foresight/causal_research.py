@@ -32,6 +32,22 @@ def _interval(values,horizon):
     # Two fixed hypotheses: Bonferroni 97.5% marginal intervals.
     return np.quantile(values[ids].mean(axis=1),[.0125,.9875]).tolist()
 
+def _balance(x,a,e):
+    """IPW standardized mean differences and effective sample size by arm."""
+    result={}; ess={}
+    for k in (0,1):
+        w=np.where(a==k,1/(e if k else 1-e),0.)
+        ess[str(k)]=float(w.sum()**2/(w@w))
+    for j,c in enumerate(CONTROLS):
+        v=x[:,j]
+        means=[]; variances=[]
+        for k in (0,1):
+            w=np.where(a==k,1/(e if k else 1-e),0.);w/=w.sum()
+            mu=float(w@v);means.append(mu);variances.append(float(w@((v-mu)**2)))
+        pooled=np.sqrt(np.mean(variances))
+        result[c]=float((means[1]-means[0])/pooled) if pooled>1e-12 else None
+    return result,ess
+
 def study(panel,origin,horizon):
     origin=pd.Timestamp(origin)
     required={"symbol","date","label_end","target",*CONTROLS}
@@ -84,11 +100,20 @@ def study(panel,origin,horizon):
         m0=models[0].predict_proba(xv[keep])[:,1]
         m1=models[1].predict_proba(xv[keep])[:,1]
         e=e[keep]
+        balance,ess=_balance(xv[keep],a,e)
+        entry.update(weighted_control_balance=balance,effective_sample_size=ess)
+        if min(ess.values())<20 or any(v is not None and abs(v)>.5 for v in balance.values()):
+            entry["status"]="residual_imbalance_or_low_effective_sample";continue
         pseudo=m1-m0+a*(y-m1)/e-(1-a)*(y-m0)/(1-e)
+        # Quantify sensitivity to assumed additive residual confounding on
+        # probability scale; illustrative bias bounds, not identified effects.
+        naive=float(y[a==1].mean()-y[a==0].mean())
+        entry["unadjusted_row_contrast"]=naive
         day=pd.Series(pseudo,index=retained.date).groupby(level=0).mean().to_numpy()
         interval=_interval(day,horizon)
         entry.update(status="adjusted_association_only",estimate=float(day.mean()),interval97_5=interval,
                      outcome="probability_of_positive_future_return",
                      retained_dates=len(day),uncertainty="date_block_bootstrap_fixed_nuisance_models",
-                     interval_excludes_zero=bool(interval and (interval[0]>0 or interval[1]<0)))
+                     interval_excludes_zero=bool(interval and (interval[0]>0 or interval[1]<0)),
+                     additive_bias_sensitivity={str(b):[float(day.mean()-b),float(day.mean()+b)] for b in (.02,.05,.1)})
     return result

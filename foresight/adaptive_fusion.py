@@ -1,7 +1,8 @@
 """Prospective, matched-cohort learning across recorded expert domains.
 
 No orders, promotion, self-training on predictions, or primary-weight changes.
-A fixed candidate is evaluated on a later purged block before shadow use.
+A fixed learning algorithm is replayed prequentially, using only outcomes
+actually settled before each historical forecast was issued.
 """
 import hashlib
 import json
@@ -12,7 +13,7 @@ from .expert_catalog import NAMES, shadow_value
 from .sessions import origin_window_open
 from .prediction import paired_block_ci
 
-POLICY="adaptive_fusion_v1"
+POLICY="adaptive_fusion_v2"
 MIN_TRAIN=60
 MIN_EVAL=40
 
@@ -42,7 +43,7 @@ def _cohorts(rows,symbols,arms,origin,cutoff):
         if not math.isfinite(p) or not 0<=p<=1 or not math.isfinite(actual):raise ValueError("Invalid experience")
         g=groups.setdefault((r["origin"],r["target"]),{})
         if key in g:raise ValueError("Duplicate experience key")
-        g[key]=(p,actual)
+        g[key]=(p,actual,created,settled)
     output=[]
     for (day,target),g in sorted(groups.items()):
         if set(g)!=wanted:continue
@@ -51,7 +52,8 @@ def _cohorts(rows,symbols,arms,origin,cutoff):
             actual=[g[s,a][1] for a in arms]
             if not np.allclose(actual,actual[0],atol=1e-8,rtol=1e-8):raise ValueError("Inconsistent outcomes")
             x.append([g[s,a][0] for a in arms]);y.append(float(actual[0]>0))
-        output.append((day,target,x,y))
+        output.append((day,target,x,y,min(v[2] for v in g.values()).isoformat(),
+                       max(v[3] for v in g.values()).isoformat()))
     if len({x[0] for x in output})!=len(output):raise ValueError("Inconsistent cohort horizons")
     return output
 
@@ -79,31 +81,52 @@ def learn(rows,symbols,current_arms,origin,cutoff,horizon=3):
     result["cohorts"]=len(cohorts)
     if len(cohorts)<MIN_TRAIN+MIN_EVAL+3:return result
     boundary=cohorts[int(.6*len(cohorts))][0]
-    dev=[r for r in rows if r["target"]<boundary]
+    boundary_clock=pd.Timestamp(cohorts[int(.6*len(cohorts))][4])
+    dev=[r for r in rows if r["target"]<boundary and pd.Timestamp(r["settled_at"])<boundary_clock]
     arms=list(core)
     for a in sorted(current-set(core)):
         if not a.startswith("research:"):continue
         trial=sorted(arms+[a])
-        if len(_cohorts(dev,symbols,trial,boundary,cutoff))>=MIN_TRAIN:arms=trial
+        if len(_cohorts(dev,symbols,trial,boundary,boundary_clock))>=MIN_TRAIN:arms=trial
     matched=_cohorts(rows,symbols,arms,origin,cutoff)
-    train=[c for c in matched if c[1]<boundary]
+    train=[c for c in matched if c[1]<boundary and pd.Timestamp(c[5])<boundary_clock]
     test=[c for c in matched if c[0]>=boundary]
     result.update(arms=arms,development_cohorts=len(train),validation_cohorts=len(test),
                   validation_start=boundary)
     if len(train)<MIN_TRAIN or len(test)<MIN_EVAL:return result
-    w=_weights(train,arms)
+    # Prequential evaluation: replay the same update rule at each origin,
+    # with actual receipt clocks, not merely target dates. No future outcomes.
+    predictions=[]; counts=[]
+    for c in test:
+        clock=pd.Timestamp(c[4])
+        history=[h for h in matched if h[1]<c[0] and pd.Timestamp(h[5])<clock]
+        if len(history)<MIN_TRAIN:raise ValueError("Development cohort disappeared")
+        predictions.append(np.asarray(c[2])@_weights(history,arms))
+        counts.append(len(history))
     x=np.asarray([c[2] for c in test]);y=np.asarray([c[3] for c in test])
-    p=x@w
+    p=np.asarray(predictions)
     frame=pd.DataFrame({"date":np.repeat([c[0] for c in test],len(symbols)),"target":y.ravel()})
     scores={}
-    for name in ("primary","expert:neutral"):
-        scores[name]=paired_block_ci(frame,p.ravel(),x[:,:,arms.index(name)].ravel(),horizon,alpha=.025)
+    references=[a for a in ("primary","expert:neutral","expert:historical",
+                   "expert:ticker_prior","expert:momentum","expert:trailing_frequency") if a in arms]
+    for name in references:
+        scores[name]=paired_block_ci(frame,p.ravel(),x[:,:,arms.index(name)].ravel(),horizon,alpha=.05/len(references))
     result["validation"]=scores
-    result["training_sha256"]=hashlib.sha256(json.dumps(train,separators=(",",":"),allow_nan=False).encode()).hexdigest()
-    if not all(v["ci95"] is not None and v["ci95"][1]<-.001 for v in scores.values()):
+    result["validation_protocol"]="prequential_actual_settlement_clock"
+    result["validation_history_range"]=[min(counts),max(counts)]
+    result["training_sha256"]=hashlib.sha256(json.dumps(matched,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+    # Brier improvement is necessary, but reject a candidate that worsens
+    # log loss against any baseline (especially overconfident tails).
+    def logloss(q):
+        q=np.clip(q,1e-6,1-1e-6)
+        return float((-y*np.log(q)-(1-y)*np.log1p(-q)).mean())
+    result["validation_log_loss"]={"candidate":logloss(p),**{a:logloss(x[:,:,arms.index(a)]) for a in references}}
+    if not all(v["ci95"] is not None and v["ci95"][1]<-.001 for v in scores.values()) or any(
+        result["validation_log_loss"]["candidate"]>result["validation_log_loss"][a] for a in references):
         result["status"]="validation_gate_failed";return result
+    w=_weights(matched,arms)
     result.update(action="learned_mixture",status="shadow_validation_passed",
-                  weights={a:float(v) for a,v in zip(arms,w)})
+                  weights={a:float(v) for a,v in zip(arms,w)},live_training_cohorts=len(matched))
     return result
 
 def attach(path,report,bundle,cutoff):
@@ -119,7 +142,10 @@ def attach(path,report,bundle,cutoff):
     try:
         raw=db.execute("""SELECT f.model_id,f.symbol,f.origin,f.target,f.created_at,f.p,o.actual_return,o.settled_at
             FROM forecasts f JOIN outcomes o USING(model_id,symbol,origin,horizon)
-            WHERE f.horizon=3 AND f.target<? AND f.status IN ('expert','research','abstain','research_signal')""",(origin,)).fetchall()
+            WHERE f.horizon=3 AND f.target<? AND
+            (f.model_id=? OR substr(f.model_id,1,?)=?)
+            AND f.status IN ('expert','research','abstain','research_signal')""",
+            (origin,mid,len(mid)+1,mid+":")).fetchall()
     finally:db.close()
     rows=[]
     for model,*rest in raw:
@@ -143,4 +169,9 @@ def validate(row,policy):
         if w!={"primary":1.}:raise ValueError("Invalid fusion fallback")
     elif policy["action"]!="learned_mixture" or policy["status"]!="shadow_validation_passed":
         raise ValueError("Unrecognized fusion action")
+    elif (w.get("primary",0)<.5-1e-9 or policy.get("validation_protocol")!="prequential_actual_settlement_clock"
+          or policy.get("validation_cohorts",0)<MIN_EVAL or policy.get("development_cohorts",0)<MIN_TRAIN
+          or not {"primary","expert:neutral"}.issubset(policy.get("validation") or {})
+          or not all(s.get("ci95") is not None and s["ci95"][1]<-.001 for s in policy["validation"].values())):
+        raise ValueError("Missing fusion gate evidence")
     return entry["p_up"]

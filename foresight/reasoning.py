@@ -35,7 +35,12 @@ def analyze(row):
     flags=list(row.get("abstention_reasons",[]))
     if spread>.2:flags.append("cross_domain_disagreement")
     if missing:flags.append("missing_research_domains")
-    return {"type":"domain_reasoning_not_agi","facts":facts,"missing_experts":missing,
+    domain_views={}
+    for fact in facts:
+        domain_views.setdefault(fact["domain"],[]).append(fact["value"])
+    summary={d:{"opinions":len(v),"min_probability":min(v),"max_probability":max(v),
+                "direction":"positive" if min(v)>.55 else "nonpositive" if max(v)<.45 else "mixed_or_neutral"} for d,v in domain_views.items()}
+    return {"domain_views":summary,"type":"domain_reasoning_not_agi","facts":facts,"missing_experts":missing,
         "scenarios":[{"name":"positive_return","probability":p},
                      {"name":"nonpositive_return","probability":1-p}],
         "empirical_return_interval90":interval,"expert_spread":spread,
@@ -48,4 +53,12 @@ def attach(report):
         row["reasoning"]=analyze(row)
         row["reasoning"]["scenario_evidence"]={"scope":"market_panel_not_symbol_specific","identification":studies.get("identification","not_established"),"studies":studies.get("studies",{})}
         row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
+        # Bounded research priorities; recommendations only, no external action.
+        tasks=[]
+        if row["reasoning"]["missing_experts"]:tasks.append({"priority":1,"action":"inspect_missing_expert_inputs","experts":row["reasoning"]["missing_experts"]})
+        if row["reasoning"]["expert_spread"]>.2:tasks.append({"priority":2,"action":"compare_matched_expert_errors"})
+        if row["reasoning"]["experience_policy"]!="shadow_validation_passed":tasks.append({"priority":3,"action":"collect_and_settle_more_prospective_cohorts"})
+        if any(s.get("status")!="adjusted_association_only" for s in studies.get("studies",{}).values()):
+            tasks.append({"priority":4,"action":"inspect_scenario_overlap_and_controls"})
+        row["reasoning"]["research_priorities"]=tasks
     return report
