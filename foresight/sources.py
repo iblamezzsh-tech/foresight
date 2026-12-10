@@ -11,9 +11,8 @@ from .core import EVENT_COLS, PRICE_COLS
 
 
 def save_csv(df, out):
-    path = Path(out)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(path, index=False)
+    from .data_intelligence import atomic_write
+    atomic_write(out, df.to_csv(index=False).encode("utf-8"))
 
 
 def market(symbols, start, end=None, bars=False):
