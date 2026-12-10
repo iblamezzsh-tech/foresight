@@ -35,7 +35,11 @@ class TransferTests(unittest.TestCase):
         q=p[p.symbol=="DEMO_A"]
         f,cols=panel(pd.concat([p]+[q.assign(symbol=s) for s in CONTEXT],ignore_index=True))
         f=f.dropna(subset=["target","beta60","resid_vol20"])
-        state=fit(f.iloc[:1000],cols)
+        f["all_missing"]=np.nan
+        f["constant"]=1.
+        state=fit(f.iloc[:1000],cols+["all_missing","constant"])
+        self.assertNotIn("all_missing",state["cols"])
+        self.assertNotIn("constant",state["cols"])
         test=f.iloc[1000:1030]
         a=predict(state,test);b=predict(state,test.assign(target=1-test.target,market_target=1-test.market_target))
         for k in a:np.testing.assert_allclose(a[k],b[k])

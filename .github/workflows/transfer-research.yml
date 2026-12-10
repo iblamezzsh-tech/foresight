@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'scripts/transfer_benchmark.py'
+      - 'foresight/transfer.py'
       - '.github/workflows/transfer-research.yml'
 permissions:
   contents: read

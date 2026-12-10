@@ -65,6 +65,10 @@ def fold(frame,train_symbols,eval_symbols,year):
     return train,test
 
 def fit(train,cols):
+    # A training-only filter removes entirely missing and constant features.
+    # Some sklearn binning versions fail on empty columns. Never use eval data.
+    cols=[c for c in cols if train[c].notna().sum()>=30 and train[c].nunique(dropna=True)>1]
+    if not cols: raise ValueError("No supported variable training features")
     w=date_weights(train)
     prior=float(np.sum(w*train.target.to_numpy()))
     # Pool regimes with a strong prior of 100 equivalent dates.
