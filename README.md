@@ -84,3 +84,7 @@ The three-session primary research model now uses a development-gated multi-doma
 ## Predictive Intelligence V3
 
 Dynamic reservoir-state architecture selection, episodic memory, conditional uncertainty, pre-exposure falsification, and bounded continual-refit research with an optional ledger-driven agent. See [V3 protocol](docs/predictive-v3.md).
+
+## Real Predictive Intelligence (research stage 1)
+
+A frozen, gated signal layer tests direct, recency-weighted, nonlinear and common/asset-specific return models against the incumbent and all standard baselines. It preserves incumbent forecasts when no candidate clears the later development gate. See [signal protocol](docs/real-predictive-intelligence.md).
