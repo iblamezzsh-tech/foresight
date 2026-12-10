@@ -4,11 +4,11 @@ An independent CPU-friendly research pipeline for US equities. Estimates the pro
 
 ## Current status
 
-**Current implemented behavior:** the engine reports `0.9.0` as its version, but newly fitted three-session bundles can include a development-gated cognitive meta-learner (Foresight 2.0). When its gate passes, the cognitive policy changes the top-level `p_up`; otherwise it falls back to the reference path. Saved-model inference follows the policy in the selected bundle. The engine version string alone does not identify the model family.
+**Current implemented behavior:** the engine reports `0.9.0` as its version, and three-session training attempts development-gated cognitive meta-learner training (Foresight 2.0) by default. When its gate passes, the cognitive policy changes the top-level `p_up`; otherwise it falls back to the reference path, including when development blocks are too short or the gate fails. This fallback reference path is not necessarily the original V0.9 probability: it includes the selected online replay policy. An active gate retains at least 0.20 reference weight. Saved-model inference follows the policy in the selected bundle. The engine version string alone does not identify the model family.
 
 Research expert records retain raw `weight: 0`. This is not a guarantee of zero effective weight: neural_world, factor, deep, transfer and information_v2 are eligible cognitive inputs. Their actual contributions are reported separately in `cognitive_core.effective_weights` and `expert_contributions[].primary_weight`. Legacy event, earnings, filing and headline experts, recorded-feedback bandit and adaptive fusion remain diagnostic with respect to `p_up`.
 
-**Approved target (not implemented):** the canonical `forecast` entrypoint will default to a designated authentic frozen V0.9 reference bundle in its original runtime; the cognitive family will require explicit opt-in. Authentic V0.9 bit-for-bit compatibility is not yet verified. Existing bundles and historical records must not be rewritten or refit. All outputs remain research-only; no predictive edge or trading approval is established.
+**Approved target (not implemented):** the canonical `forecast` entrypoint is intended to default to a designated authentic frozen V0.9 reference bundle in its original runtime, contingent on verified golden evidence (PR1); the cognitive family will require explicit opt-in. Authentic V0.9 bit-for-bit compatibility is not yet verified. Existing bundles and historical records must not be rewritten or refit. All outputs remain research-only; no predictive edge or trading approval is established.
 
 ## Quick start (Python 3.11+)
 ```sh
