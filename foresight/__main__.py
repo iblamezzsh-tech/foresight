@@ -28,6 +28,10 @@ def demo():
 
 
 def main():
+    import sys
+    if len(sys.argv)>1 and sys.argv[1]=="data":
+        from .data_cli import main as data_main
+        return data_main(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="foresight")
     subs = parser.add_subparsers(dest="command", required=True)
     d = subs.add_parser("demo")
