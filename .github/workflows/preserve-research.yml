@@ -35,3 +35,33 @@ jobs:
           git add .
           git commit -m "Preserve original 2026-12-09 prospective research artifact"
           git push origin HEAD:refs/heads/research-state
+  headline-genesis:
+    needs: archive
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: current
+      - uses: actions/checkout@v4
+        with:
+          ref: research-state
+          path: state
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: current/requirements-research-v09.txt
+      - run: python -m pip install -r current/requirements-research-v09.txt
+      - run: PYTHONPATH=current python current/scripts/collect_headlines.py state
+      - name: Persist the actual observed feature snapshot
+        working-directory: state
+        run: |
+          set -euo pipefail
+          git config user.name "foresight-research[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if test -d headlines; then git add headlines; fi
+          git add experience.db
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Archive observed-time headline features"
+          git push origin HEAD:research-state

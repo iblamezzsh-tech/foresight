@@ -54,18 +54,23 @@ def snapshot(symbol,articles,origin,now):
 def collect(symbols):
     import yfinance as yf
     origin=latest_completed().date().isoformat()
-    result=[]; missing=[]
+    if not origin_window_open(origin):
+        return {"origin":origin,"snapshots":[],"missing_symbols":list(symbols),"status":"outside_origin_window"}
+    result=[]; missing=[]; errors={}
     for symbol in symbols:
         try:
             articles=yf.Ticker(symbol).get_news(count=MAX_ARTICLES)
             row=snapshot(symbol,articles,origin,datetime.now(timezone.utc))
-        except (ValueError,RuntimeError,OSError,TypeError,AttributeError):
+        except Exception as exc:
+            # Provider failure is missing coverage, not a neutral headline.
+            errors[symbol]=type(exc).__name__
             row=None
         if row is None: missing.append(symbol)
         else: result.append(row)
-    return {"origin":origin,"snapshots":result,"missing_symbols":missing}
+    return {"origin":origin,"snapshots":result,"missing_symbols":missing,"errors":errors,"status":"observed"}
 
 def append_snapshots(root,result):
+    if result.get("status")=="outside_origin_window": return {"status":"outside_origin_window"}
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     path=root/(result["origin"]+".json")
     if path.exists(): return {"status":"already_recorded","path":str(path)}

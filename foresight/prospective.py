@@ -23,11 +23,15 @@ def weights_from_records(rows, experts, origin, universe):
     loss=np.zeros(len(names))
     decay=math.exp2(-1/HALF_LIFE)
     cohorts={}
+    checked_windows={}
     for r in rows:
         # Strictly mature before current origin; same-day settlement excluded.
         if r["target"]>=origin or r["origin"]>=origin: continue
         if r["expert"] not in names or r["symbol"] not in universe: continue
-        if not origin_window_open(r["origin"],r["created_at"]): continue
+        window=(r["origin"],r["created_at"])
+        if window not in checked_windows:
+            checked_windows[window]=origin_window_open(*window)
+        if not checked_windows[window]: continue
         if pd.Timestamp(r["settled_at"]).date()>pd.Timestamp(origin).date(): continue
         key=(r["symbol"],r["expert"])
         bucket=cohorts.setdefault((r["target"],r["origin"]),{})

@@ -49,3 +49,5 @@ V0.6 defaults to three trading sessions. Optional context ETFs can be collected 
 Current engine: **0.8.0**. New optional FRED yield-curve and SEC same-filing ratio features, matched exploratory ablation, grouped sensitivity, and contemporaneous prospective baseline ledger. Default forecast horizon remains 3 trading sessions. All forecasts are research-only.
 
 Current engine **0.9.0**: ordered lag models (linear and small independently trained MLP), recorded expert probabilities, one-time prospective research artifact. Three trading sessions; research-only.
+
+**Prospective research:** [protocol](docs/research-protocol.md) preserves the frozen V0.9 model and original forecasts, adds recorded-feedback learning and independent headline feature collection. No scheduled paid workloads or approved trading signals.

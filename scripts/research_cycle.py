@@ -15,7 +15,7 @@ from foresight.ledger import connect,record,settle
 from foresight.sessions import latest_completed,origin_window_open,validate_sessions
 
 # New challenger module is loaded explicitly by the workflow from main.
-from prospective_challenger import challenger_report
+from foresight.prospective_challenger import challenger_report
 
 MODEL="b2a08f6413ca3637d657a4b3"
 

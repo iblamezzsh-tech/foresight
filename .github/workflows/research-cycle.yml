@@ -33,9 +33,10 @@ jobs:
           set -euo pipefail
           cp current/foresight/prospective.py frozen/foresight/prospective_challenger.py
           cp current/scripts/research_cycle.py frozen/research_cycle.py
-          sed -i 's/from prospective_challenger import/from foresight.prospective_challenger import/' frozen/research_cycle.py
           cd frozen
           python research_cycle.py ../state
+      - name: Observe headlines and train only on settled outcomes
+        run: PYTHONPATH=current python current/scripts/collect_headlines.py state
       - name: Persist research history without rewriting commits
         working-directory: state
         run: |
@@ -44,6 +45,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add experience.db
           if test -d forecasts; then git add forecasts; fi
+          if test -d headlines; then git add headlines; fi
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "Append prospective research cohort and matured outcomes"
           git push origin HEAD:research-state
