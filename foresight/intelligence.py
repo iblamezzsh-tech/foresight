@@ -16,6 +16,7 @@ from .observations import add_bar_features
 from .events import add_filing_features
 from .economic import macro_features
 from .fundamental import fundamental_features
+from .temporal import add_sequences, fit_temporal, temporal_predictions
 from .prediction import before, dates_of, build_panel as legacy_panel, clipped, logit
 
 SEED = 42
@@ -79,7 +80,8 @@ def panel(prices, events, horizon):
     frame,context_cols=add_context(frame,context)
     frame,fund_cols=fundamental_features(frame,events)
     frame,macro_cols=macro_features(frame,events)
-    return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + bar_cols + filing_cols + context_cols + fund_cols + macro_cols
+    frame,seq_cols=add_sequences(frame)
+    return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + bar_cols + filing_cols + context_cols + fund_cols + macro_cols + seq_cols
 
 
 def estimator(name):
@@ -102,6 +104,7 @@ def select_features(frame, cols):
     """Fit a conservative missingness, constant and redundancy filter on train only."""
     keep=[]
     for col in cols:
+        if col.startswith("seq_"): continue  # separate temporal experts own these
         x=frame[col]
         if x.notna().mean()<.1 or x.nunique(dropna=True)<2:
             continue
@@ -201,11 +204,14 @@ def select_nested(frame, cols):
         p=raw_predictions(fit,valid,cols)
         baselines=baseline_predictions(fit_baselines(train),valid)
         short=short_prediction(fit_short_expert(train,cols),valid)
-        rows.append(valid[["date","symbol","target","regime","label_end"]].assign(**p,**baselines,short_context=short))
+        temporal=fit_temporal(train,cols)
+        seq=temporal_predictions(temporal,valid)
+        rows.append(valid[["date","symbol","target","regime","label_end"]].assign(**p,**baselines,**seq,short_context=short))
         audit.append({"train_label_end": train.label_end.max().date().isoformat(),
                       "validation_start": valid.date.min().date().isoformat(),
                       "validation_end": valid.date.max().date().isoformat(),
-                      "recipes":selected,"features":selected_features(next(iter(fit.values())))})
+                      "recipes":selected,"features":selected_features(next(iter(fit.values()))),
+                      "temporal_features":temporal["features"],"neural_converged":temporal["neural_converged"]})
     oof=pd.concat(rows,ignore_index=True)
     weights, regimes=learn_weights(oof)
     final, scores=tune(frame,cols)
@@ -250,6 +256,7 @@ def expert_predictions(bundle, frame):
     pred=baseline_predictions(bundle["baseline_state"],frame)
     pred["ensemble"]=raw
     pred["short_context"]=short_prediction(bundle["short_expert"],frame)
+    pred.update(temporal_predictions(bundle["temporal"],frame))
     return pred,spread
 
 def stacked_probability(bundle,frame):

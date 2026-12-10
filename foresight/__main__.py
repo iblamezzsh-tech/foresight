@@ -106,6 +106,12 @@ def main():
     review.add_argument("--ledger",required=True)
     review.add_argument("--start",required=True)
     review.add_argument("--end",required=True)
+    ex = subs.add_parser("review-experts")
+    ex.add_argument("--registry",default="artifacts/registry")
+    ex.add_argument("--model-id",required=True)
+    ex.add_argument("--ledger",required=True)
+    ex.add_argument("--start",required=True)
+    ex.add_argument("--end",required=True)
     args = parser.parse_args()
     try:
         if args.command == "demo":
@@ -134,6 +140,9 @@ def main():
             save_csv(collect_fundamentals(args.symbol,args.cik),args.out)
         elif args.command == "news":
             save_csv(news(args.symbol, args.start, args.end), args.out)
+        elif args.command == "review-experts":
+            from .ledger import review_experts
+            print(json.dumps(review_experts(args.ledger,load(args.registry,args.model_id),args.start,args.end),indent=2,allow_nan=False))
         elif args.command == "review-baselines":
             from .ledger import review_baselines
             bundle=load(args.registry,args.model_id)

@@ -32,7 +32,14 @@ def collect_yields(start,end):
     r=requests.get("https://fred.stlouisfed.org/graph/fredgraph.csv",
                    params={"id":",".join(SERIES),"cosd":start,"coed":end},timeout=40)
     r.raise_for_status()
-    return parse_yields(pd.read_csv(io.BytesIO(r.content)))
+    raw=pd.read_csv(io.BytesIO(r.content))
+    day=next((x for x in ("observation_date","DATE","Date") if x in raw),None)
+    if day is None: raise ValueError("Missing FRED observation date")
+    dates=pd.to_datetime(raw[day],errors="raise")
+    # Provider responses can ignore requested bounds. Enforce them locally.
+    raw=raw.loc[(dates>=pd.Timestamp(start))&(dates<=pd.Timestamp(end))]
+    if raw.empty: raise ValueError("No yield observations in requested range")
+    return parse_yields(raw)
 
 def macro_features(frame,events):
     if events is None or events.empty or not events.kind.isin(MACRO_KINDS).any():

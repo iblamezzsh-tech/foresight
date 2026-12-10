@@ -26,6 +26,7 @@ from .observations import validate_bars
 from .unified import fit_unified, forecast as unified_forecast, score as unified_score, fit_atoms
 from .online import candidates as online_candidates, choose as choose_online, extract as extract_online, forecast_replay
 from .diagnostics import grouped_sensitivity
+from .temporal import fit_temporal
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -117,8 +118,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     early,late=calibration_parts(cal)
     base_state=fit_baselines(train)
     short_expert=fit_short_expert(train,cols)
+    temporal=fit_temporal(train,cols)
     intermediate={"models":models,"features":cols,"weights":weights,"regime_weights":regimes,
-                  "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert}
+                  "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"temporal":temporal}
     early_p,_=stacked_probability(intermediate,early)
     late_p,_=stacked_probability(intermediate,late)
     calibrator,calibration_policy,calibration_scores=fit_calibration_policy(early,late,early_p,late_p)
@@ -135,7 +137,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
-            "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"calibration_policy":calibration_policy,
+            "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"temporal":temporal,"calibration_policy":calibration_policy,
             "unified":unified,"replay_start":cal_start.date().isoformat(),"online_policy":online_policy,
             "financial_features":bool(events is not None and not events.empty and events.kind.isin(["revenue","net_income"]).any()),
             "profile":reference_profile(train,cols),
@@ -149,6 +151,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "calibrated_until":cal.label_end.max().date().isoformat(),
             "holdout_start":test_start.date().isoformat(),
             "holdout_end":test.label_end.max().date().isoformat()}
+    from .intelligence import expert_predictions
+    expert_test,_=expert_predictions(bundle,test)
     static_test_p,_=probability(bundle,test)
     p,spread,_,_=forecast_replay(bundle,data,test)
     joint=unified_forecast(unified,test,p,horizon)
@@ -192,6 +196,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "metrics":{"model":score,"baseline":scores["historical"],"baselines":scores},
             "selection":{"weights":weights,"regime_weights":regimes,"recipes":recipes,
                          "inner_log_loss":inner_scores,"outer_folds":audit,"stack_weights":stack,"stack_audit":stack_audit,
+                         "temporal":{"features":temporal["features"],"neural_converged":temporal["neural_converged"],"fit_scope":"training only"},
                          "selection_end":train.date.max().date().isoformat(),
                          "selected_features":bundle["selected_features"],
                          "feature_stability":{col:sum(col in fold["features"] for fold in audit)/len(audit) for col in cols}},
@@ -205,6 +210,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                         "paired_brier":intervals,"familywise_alpha":.05,
                         "mean_model_disagreement":float(spread.mean())},
             "holdout_by_symbol":by_symbol,"holdout_by_regime":by_regime,
+            "expert_diagnostics":{name:evaluate(test.target,values) for name,values in expert_test.items()},
             "online_learning":{"selected_policy":online_policy,"development_log_loss":online_scores,
                 "static_reference":evaluate(test.target,static_test_p),
                 "candidate_diagnostics":{name:evaluate(test.target,extract_online(replay_frame,r,test)[0]) for name,r in replays.items()},
@@ -255,6 +261,8 @@ def forecast_panel(bundle,data):
     changed_universe=set(latest.symbol)!=set(bundle.get("data_universe",latest.symbol))
     out=[]
     baseline_live=baseline_predictions(bundle["baseline_state"],latest)
+    from .intelligence import expert_predictions
+    experts_live,_=expert_predictions(bundle,latest)
     for i,(_,row) in enumerate(latest.iterrows()):
         reasons=["prospective_validation_required"]
         if not bundle["historical_evidence"]: reasons.append("no_robust_historical_advantage")
@@ -280,6 +288,7 @@ def forecast_panel(bundle,data):
                     "reference_close":float(row.close),"p_up":float(p[i]),"p_not_up":float(1-p[i]),
                     "expected_return":float(mean[i]),"median_return":float(q[i,1]),
                     "baseline_probabilities":{name:float(values[i]) for name,values in baseline_live.items()},
+                    "expert_probabilities":{name:float(values[i]) for name,values in experts_live.items()},
                     "p_loss_3pct":float(joint["p_loss_3pct"][i]),"p_gain_3pct":float(joint["p_gain_3pct"][i]),
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,

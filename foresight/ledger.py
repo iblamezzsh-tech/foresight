@@ -55,18 +55,23 @@ def record(path,report,bundle):
     db=connect(path)
     inserted=0
     baseline_inserted=0
+    expert_inserted=0
     try:
         with db:
             for f in report["forecasts"]:
                 target=target_session(f["as_of"],bundle["horizon"]).date().isoformat()
                 if target!=f["target_session"] or f["as_of"]!=latest:
                     raise ValueError("Invalid forecast horizon or origin")
-                entries=[(bundle["model_id"],f["p_up"],f["status"],False)]
+                entries=[(bundle["model_id"],f["p_up"],f["status"],"model")]
                 for name,p in f.get("baseline_probabilities",{}).items():
                     if name not in ("neutral","historical","ticker_prior","momentum","trailing_frequency"):
                         raise ValueError("Unknown baseline")
-                    entries.append((bundle["model_id"]+":baseline:"+name,p,"baseline",True))
-                for mid,p,status,is_base in entries:
+                    entries.append((bundle["model_id"]+":baseline:"+name,p,"baseline","baseline"))
+                for name,p in f.get("expert_probabilities",{}).items():
+                    from .stacking import EXPERTS
+                    if name not in EXPERTS: raise ValueError("Unknown expert")
+                    entries.append((bundle["model_id"]+":expert:"+name,p,"expert","expert"))
+                for mid,p,status,category in entries:
                     key=(mid,f["symbol"],latest,bundle["horizon"])
                     current=(p,f["reference_close"],target,status)
                     if not np.isfinite(p) or not 0<=p<=1:
@@ -78,11 +83,12 @@ def record(path,report,bundle):
                         continue
                     db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)",
                         (key[0],key[1],key[2],target,key[3],now,current[0],current[1],current[3]))
-                    if is_base: baseline_inserted+=1
+                    if category=="baseline": baseline_inserted+=1
+                    elif category=="expert": expert_inserted+=1
                     else: inserted+=1
     finally:
         db.close()
-    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"origin":latest}
+    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"origin":latest}
 
 def settle(path,prices):
     validate_sessions(prices)
@@ -242,3 +248,14 @@ def review_baselines(path,bundle,start,end):
     return {"model_id":bundle["model_id"],"comparisons":result,
             "all_individual_gates_passed":all(r["passed"] for r in result.values()),
             "status":"research_only","warning":"No automatic approval; multiple comparisons and future drift remain."}
+
+def review_experts(path,bundle,start,end):
+    """Compare originally recorded expert probabilities, not recomputed history."""
+    from .stacking import EXPERTS
+    if bundle["synthetic"] or pd.Timestamp(start).date().isoformat()<=bundle["holdout_end"]:
+        raise ValueError("Need real prospective dates after the historical evaluation")
+    results={n:compare(path,bundle["model_id"]+":baseline:neutral",
+                        bundle["model_id"]+":expert:"+n,start,end,bundle["data_universe"])
+             for n in EXPERTS}
+    return {"model_id":bundle["model_id"],"comparisons":results,
+            "status":"research_only","warning":"Exploratory individual comparisons, no automatic promotion."}

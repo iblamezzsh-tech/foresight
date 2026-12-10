@@ -9,7 +9,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from .prediction import clipped, logit, dates_of, before
 
-EXPERTS=("ensemble","neutral","historical","ticker_prior","momentum","trailing_frequency","short_context")
+EXPERTS=("ensemble","neutral","historical","ticker_prior","momentum","trailing_frequency","short_context","temporal_linear","temporal_neural")
 MOMENTUM_COLS=["ret5","ret20","vol20"]
 
 def fit_baselines(train):
@@ -59,10 +59,13 @@ def learn_stack(frame,pred):
             for weight in (.1,.25,.5,.75):
                 candidates.append({base:1-weight,"short_context":weight})
     if "neutral" in pred:
-        for expert in ("historical","ticker_prior","momentum","ensemble","short_context"):
+        for expert in ("historical","ticker_prior","momentum","ensemble","short_context","temporal_linear","temporal_neural"):
             if expert in pred:
                 candidates.append({"neutral":.75,expert:.25})
                 candidates.append({"neutral":.5,expert:.5})
+    for expert in ("temporal_linear","temporal_neural"):
+        if expert in pred:
+            candidates.extend([{"historical":1-w,expert:w} for w in (.1,.25,.5,.75)])
     candidates.append({"historical":.5,"momentum":.5})
     candidates.append({"historical":.5,"ticker_prior":.25,"momentum":.25})
     def score(weights):
