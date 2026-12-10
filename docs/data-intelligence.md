@@ -54,13 +54,31 @@ export can be created with data vintage macro --cutoff ... --day YYYY-MM-DD
   automatically turn historical model reports into prospective evidence.
 - Macro vintage reconstruction is not yet a row-wise legacy feature adapter.
   No live provider availability or entitlement is asserted by offline tests.
-- Collection is explicit CLI, not a persistent scheduler. Failed jobs can be
-  retried; automatic incremental orchestration and provider failover are
-  separate future work. Imported secondary prices can be reconciled when
-  adjustment conventions match.
+- Collection is explicit CLI, not a persistent scheduler. A JSON plan runs independent jobs and resumes fresh matching requests; each job still downloads a full requested snapshot. Automatic incremental range merging and provider failover remain separate work. Imported secondary prices can be reconciled when adjustment conventions match.
 - For large multi-asset/intraday workloads, evaluate columnar storage and
   partitioning. This local warehouse intentionally avoids a new paid service.
 
 Use the existing run/forecast CLI with exported prices/events only where the
 evidence scope is appropriate. Keep manifests with research artifacts. Do not
 silently replace frozen research inputs or promote a predictive model.
+
+
+## Pipeline, backup, forecast
+
+A plan is a JSON array of objects with dataset, adapter, args and optional
+refresh_hours. Supported adapters: market, alfred, sec, news, filings.
+Example:
+    [{"dataset":"prices","adapter":"market","args":{"symbols":["AAPL","CTX:QQQ"],"start":"2024-01-02","end":"2024-12-31"},"refresh_hours":24}]
+
+    python -m foresight data sync --plan data/plan.json
+    python -m foresight data verify
+    python -m foresight data backup --out data/backup.sqlite
+    python -m foresight data forecast --model-id MODEL_ID --prices prices --events aapl-fund --cutoff ISO_TIMESTAMP
+
+Sync returns nonzero on any failed job, keeps successful snapshots, and records
+provider failures without printing credential-bearing errors. Explicit force
+refresh ignores the age checkpoint. News requires ALPHA_VANTAGE_API_KEY;
+filings use SEC submissions archives. Forecast requires matching frozen model
+feature schema and fresh observed inputs at the cutoff; includes snapshot
+identity, and abstains because source certification is not established.
+No ledger writes or promotion occur through this wrapper.

@@ -45,6 +45,19 @@ def main(argv=None):
     v.add_argument("--day", required=True, help="Historical reconstruction date")
     v.add_argument("--out", required=True)
     sub.add_parser("health")
+    sub.add_parser("verify")
+    b = sub.add_parser("backup")
+    b.add_argument("--out",required=True)
+    sy = sub.add_parser("sync")
+    sy.add_argument("--plan",required=True)
+    sy.add_argument("--force",action="store_true")
+    fc = sub.add_parser("forecast")
+    fc.add_argument("--registry",default="artifacts/registry")
+    fc.add_argument("--model-id",required=True)
+    fc.add_argument("--prices",required=True)
+    fc.add_argument("--events",nargs="*",default=[])
+    fc.add_argument("--cutoff",required=True)
+    fc.add_argument("--max-age-hours",type=float,default=24)
     r = sub.add_parser("reconcile")
     r.add_argument("--left", required=True)
     r.add_argument("--right", required=True)
@@ -87,6 +100,20 @@ def main(argv=None):
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
         elif args.command == "health":
             result = w.health()
+        elif args.command == "verify":
+            result = w.verify()
+        elif args.command == "backup":
+            result = w.backup(args.out)
+        elif args.command == "sync":
+            from .data_pipeline import sync
+            result = sync(w,json.loads(Path(args.plan).read_text()),args.force)
+            if not result["complete"]:
+                print(json.dumps(result,indent=2,allow_nan=False))
+                p.exit(1,"One or more collection jobs failed\n")
+        elif args.command == "forecast":
+            from .data_pipeline import forecast
+            result = forecast(w,args.registry,args.model_id,args.prices,args.events,
+                              args.cutoff,args.max_age_hours)
         else:
             result = reconcile_prices(args.left,args.right,args.tolerance)
         print(json.dumps(result,indent=2,allow_nan=False))

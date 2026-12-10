@@ -240,6 +240,9 @@ class Warehouse:
                 if key == "normalized_sha":
                     normalized = body[0]
         row["spec"] = json.loads(row["spec"])
+        identity = {"schema": SCHEMA, **{k: row[k] for k in ("dataset","kind","provider","spec","raw_sha","normalized_sha")}}
+        if digest(canonical(identity).encode()) != row["id"]:
+            raise ValueError("Snapshot manifest checksum mismatch")
         row["quality"] = json.loads(row["quality"])
         row["cutoff"] = cutoff
         return row, normalized
@@ -264,6 +267,44 @@ class Warehouse:
         atomic_write(out, data)
         atomic_write(str(out)+".manifest.json", (canonical(row)+"\n").encode())
         return row
+
+    def verify(self):
+        with closing(self.connect()) as db:
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ValueError("Warehouse database integrity check failed")
+            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ValueError("Warehouse foreign key check failed")
+            count = 0
+            for sha, body in db.execute("SELECT sha,body FROM payloads"):
+                if digest(body) != sha:
+                    raise ValueError("Payload checksum mismatch")
+                count += 1
+            snapshots = 0
+            for r in db.execute("SELECT * FROM snapshots"):
+                manifest = {"schema":SCHEMA, **{k:r[k] for k in ("dataset","kind","provider","raw_sha","normalized_sha")}, "spec":json.loads(r["spec"])}
+                if digest(canonical(manifest).encode()) != r["id"]:
+                    raise ValueError("Manifest checksum mismatch")
+                snapshots += 1
+        return {"integrity":"ok","payloads":count,"snapshots":snapshots}
+
+    def backup(self, out):
+        out = Path(out)
+        if out.resolve() == self.path.resolve() or out.exists():
+            raise ValueError("Backup target must be a new path")
+        out.parent.mkdir(parents=True,exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".backup-",dir=out.parent)
+        os.close(fd)
+        try:
+            with closing(self.connect()) as src, closing(sqlite3.connect(tmp)) as dst:
+                src.backup(dst)
+                if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("Backup integrity check failed")
+            # Do not overwrite an existing backup, even during a race.
+            os.link(tmp,out)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        return {"backup":str(out),"integrity":"ok"}
 
     def health(self):
         now = pd.Timestamp(utc())

@@ -83,6 +83,33 @@ class DataTests(unittest.TestCase):
         self.w.export("events",T0,path)
         self.assertEqual(pd.read_csv(path).value.tolist(),[100])
 
+    def test_backup_and_manifest_integrity(self):
+        self.ingest()
+        backup=self.root/"backup.db"
+        self.w.backup(backup)
+        self.assertEqual(Warehouse(backup).verify()["snapshots"],1)
+        with self.assertRaises(ValueError):
+            self.w.backup(backup)
+        with self.w.connect() as db:
+            db.execute("UPDATE snapshots SET spec='{}'")
+        with self.assertRaisesRegex(ValueError,"manifest checksum"):
+            self.w.snapshot("market",T0)
+
+    def test_sync_failure_isolation_and_resume(self):
+        from foresight.data_pipeline import sync, ADAPTERS
+        good=Mock(return_value=(PRICES,PRICES,SPEC))
+        bad=Mock(side_effect=RuntimeError("secret"))
+        jobs=[{"dataset":"good","adapter":"market","args":{},"refresh_hours":24},
+              {"dataset":"bad","adapter":"sec","args":{}}]
+        with patch.dict(ADAPTERS,{"market":("prices","test",good),"sec":("events","test",bad)}):
+            result=sync(self.w,jobs)
+            self.assertFalse(result["complete"])
+            self.assertEqual([x["status"] for x in result["jobs"]],["collected","failed"])
+            self.assertEqual(sync(self.w,jobs)["jobs"][0]["status"],"fresh")
+            self.assertEqual(good.call_count,1)
+            self.assertEqual(bad.call_count,2)
+            self.assertEqual(len(self.w.health()["recent_failures"]),2)
+
     def test_reconciliation(self):
         result = reconcile_prices(io.BytesIO(PRICES),io.BytesIO(PRICES.replace(b"101",b"110")))
         self.assertEqual(result["matched"],2)

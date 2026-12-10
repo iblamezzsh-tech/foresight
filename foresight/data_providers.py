@@ -145,3 +145,82 @@ def collect_sec(symbol, cik):
     return csv_bytes(f), canonical({"submissions":meta,"companyfacts":facts}).encode(), {
         "symbol":symbol,"cik":int(cik),"raw_format":"provider_json",
         "release_precision":"next_calendar_day_proxy","historical_identity":"not_verified"}
+
+
+def collect_news(symbol, start, end):
+    """Archive a bounded Alpha Vantage feed; fail on provider truncation."""
+    from .core import EVENT_COLS
+    import hashlib
+    key = os.environ.get("ALPHA_VANTAGE_API_KEY","").strip()
+    if not key:
+        raise ValueError("Set ALPHA_VANTAGE_API_KEY")
+    begin, finish = pd.Timestamp(start), pd.Timestamp(end)
+    if begin.tzinfo is None or finish.tzinfo is None:
+        raise ValueError("News range needs explicit timezone")
+    begin, finish = begin.tz_convert("UTC"), finish.tz_convert("UTC")
+    if not pd.Timedelta(0)<finish-begin<=pd.Timedelta(days=31):
+        raise ValueError("Invalid news range")
+    symbol = symbol.strip().upper()
+    params = {"function":"NEWS_SENTIMENT","tickers":symbol,
+              "time_from":begin.strftime("%Y%m%dT%H%M"),
+              "time_to":finish.strftime("%Y%m%dT%H%M"),
+              "sort":"EARLIEST","limit":1000,"apikey":key}
+    r = get("https://www.alphavantage.co/query",params=params)
+    p = r.json()
+    feed = p.get("feed")
+    if not isinstance(feed,list) or len(feed)>=1000:
+        raise RuntimeError("Missing or truncated news feed")
+    rows=[]
+    for item in feed:
+        when=pd.to_datetime(item["time_published"],format="%Y%m%dT%H%M%S",utc=True)
+        if not begin<=when<finish:
+            continue
+        url=item.get("url","")
+        if not url:
+            continue
+        for tag in item.get("ticker_sentiment",[]):
+            if tag["ticker"]==symbol and float(tag["relevance_score"])>=.2:
+                rows.append([symbol,(when+pd.Timedelta(days=1)).date().isoformat(),
+                             "news_sentiment",float(tag["ticker_sentiment_score"]),
+                             url,hashlib.sha256(url.encode()).hexdigest()])
+    return csv_bytes(pd.DataFrame(rows,columns=EVENT_COLS).drop_duplicates()),r.content,{
+        "symbol":symbol,"start":begin.isoformat(),"end":finish.isoformat(),
+        "raw_format":"provider_http_body","coverage":"unverified_provider_feed"}
+
+
+def collect_filing_archive(symbol,cik,start,end):
+    """Retain all requested SEC submissions pages and current identity metadata."""
+    import re
+    from .events import parse_filings
+    agent=os.environ.get("SEC_USER_AGENT","").strip()
+    if "@" not in agent or int(cik)<=0:
+        raise ValueError("Set SEC_USER_AGENT and valid CIK")
+    start,end=date.fromisoformat(start),date.fromisoformat(end)
+    if start>end:
+        raise ValueError("Invalid filing bounds")
+    root="https://data.sec.gov/submissions/"
+    headers={"User-Agent":agent,"Accept":"application/json"}
+    meta=get(root+f"CIK{int(cik):010d}.json",headers=headers).json()
+    symbol=symbol.strip().upper()
+    if symbol not in {x.upper() for x in meta.get("tickers",[])}:
+        raise ValueError("Ticker/CIK mismatch")
+    pages={"submissions":meta}
+    frames=[parse_filings(symbol,meta["filings"]["recent"])]
+    for archive in meta["filings"].get("files",[]):
+        if archive["filingTo"]<start.isoformat() or archive["filingFrom"]>end.isoformat():
+            continue
+        name=archive["name"]
+        if not re.fullmatch(r"CIK\d{10}-submissions-\d+\.json",name):
+            raise ValueError("Invalid SEC archive name")
+        time.sleep(.15)
+        page=get(root+name,headers=headers).json()
+        pages[name]=page
+        frames.append(parse_filings(symbol,page))
+    frame=pd.concat(frames,ignore_index=True).drop_duplicates()
+    # Availability is next calendar day, not exact acceptance timestamp.
+    lo=(start+timedelta(days=1)).isoformat()
+    hi=(end+timedelta(days=1)).isoformat()
+    frame=frame.loc[(frame.available_on>=lo)&(frame.available_on<=hi)]
+    return csv_bytes(frame),canonical(pages).encode(),{"symbol":symbol,"cik":int(cik),
+        "start":start.isoformat(),"end":end.isoformat(),"raw_format":"provider_json_pages",
+        "coverage":"SEC_archive_requested_range","release_precision":"next_calendar_day_proxy"}
