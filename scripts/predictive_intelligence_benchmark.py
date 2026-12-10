@@ -12,7 +12,7 @@ from foresight.core import read_prices
 from foresight.sessions import sessions
 
 SYMBOLS=("AAPL","MSFT","NVDA","AMZN","GOOGL","META")
-CONTEXT=("QQQ","SPY","TLT","HYG")
+from foresight.transfer import CONTEXT
 START="2016-01-01"
 END="2026-12-01"
 CAL="2023-01-03"
@@ -27,6 +27,9 @@ def main():
     p.add_argument("--calibration-start")
     p.add_argument("--holdout-start")
     p.add_argument("--out",default="artifacts/predictive-v3")
+    p.add_argument("--research-dir",help="Real archived event/receipt inputs")
+    p.add_argument("--require-all-experts",action="store_true")
+    p.add_argument("--pit-config",help="Optional real observed warehouse config")
     a=p.parse_args()
     if a.synthetic:
         prices=synthetic();cal="2021-01-04";hold="2022-01-03"
@@ -57,11 +60,21 @@ def main():
         # Compare the actual production engine, not just a simplified world
         # reference. No registry/promotion: historical dates are consumed.
         from foresight.prediction import run_prediction
-        inputs=output/"research_inputs";inputs.mkdir(exist_ok=True)
-        full=run_prediction(prices,horizon=3,holdout_start=hold,research_dir=inputs)
+        inputs=Path(a.research_dir) if a.research_dir else output/"research_inputs"
+        if not a.research_dir:inputs.mkdir(exist_ok=True)
+        config=json.loads(Path(a.pit_config).read_text()) if a.pit_config else None
+        full=run_prediction(prices,horizon=3,holdout_start=hold,research_dir=inputs,pit_config=config)
         result["full_engine"]={k:full[k] for k in ("model_id","metrics","distribution","evidence","test_rows",
             "evaluation_keys_sha256","cognitive_core","research","holdout_start","holdout_end")}
+        from foresight.expert_catalog import NAMES
+        experts=full["research"]["experts"]
+        coverage={n:float(experts.get(n,{}).get("coverage",0.)) for n in NAMES}
+        result["expert_coverage"]={"coverage":coverage,"available":sum(v>0 for v in coverage.values()),
+             "total":len(NAMES),"complete":all(v>0 for v in coverage.values()),
+             "missing":{n:experts.get(n,{}).get("reason","unavailable") for n,v in coverage.items() if v==0}}
     (output/"evaluation.json").write_text(json.dumps(result,indent=2,allow_nan=False))
     print("PREDICTIVE_V3_RESULT "+json.dumps(result,allow_nan=False),flush=True)
+    if a.require_all_experts and not result.get("expert_coverage",{}).get("complete"):
+        raise SystemExit("Incomplete expert evidence; no all-domain benchmark claim")
 
 if __name__=="__main__":main()

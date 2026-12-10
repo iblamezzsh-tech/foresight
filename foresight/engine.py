@@ -301,7 +301,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     report["observation_cutoff"]=cut.isoformat()
     if "research_shadow" in bundle:research.attach(report,shadow,live_pred)
     from .reasoning import attach as attach_reasoning
-    return attach_reasoning(report)
+    from .lifecycle import annotate
+    return annotate(attach_reasoning(report))
 
 def forecast_panel(bundle,data,research_pred=None):
     latest_date=data.date.max()
@@ -421,4 +422,5 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
             report["research"]={"schema":research.SCHEMA,"mode":"shadow_only","experts":shadow["status"],"input_hashes":hashes}
             research.attach(report,shadow,pred)
         from .reasoning import attach as attach_reasoning
-        return attach_reasoning(report)
+        from .lifecycle import annotate
+        return annotate(attach_reasoning(report))

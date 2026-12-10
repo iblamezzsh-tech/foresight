@@ -17,8 +17,7 @@ from .core import read_prices
 from .ledger import connect,record,settle
 from .registry import load
 from .sessions import latest_completed,origin_window_open
-from .bandit import attach as attach_bandit
-from .reasoning import attach as attach_reasoning
+from .lifecycle import attach_feedback, request, resume
 
 def plan_for_day(plan,day):
     jobs=copy.deepcopy(plan)
@@ -49,7 +48,11 @@ def cycle(config):
     if existing:
         if {r[0] for r in existing}!=set(bundle["data_universe"]):
             raise ValueError("Partial existing primary cohort; do not backfill")
-        return {"status":"already_recorded","origin":day}
+        try:
+            research=resume(config,bundle,day)
+        except Exception as exc:
+            research={"status":"research_failed_after_record","error_type":type(exc).__name__}
+        return {"status":"already_recorded","origin":day,"continual_research":research}
     w=Warehouse(config["warehouse"])
     maintenance=None
     if config.get("maintenance"):
@@ -82,18 +85,16 @@ def cycle(config):
     prices=read_prices(io.BytesIO(raw))
     from .data_records import RecordStore
     settlement=settle(ledger,prices,store=RecordStore(w),cutoff=cutoff)
-    attach_bandit(ledger,result,bundle,pd.Timestamp.now(tz="UTC"))
-    from .adaptive_fusion import attach as attach_fusion
-    attach_fusion(ledger,result,bundle,cutoff)
-    attach_reasoning(result)
+    attach_feedback(ledger,result,bundle,cutoff)
+    if config.get("continual_research"):
+        request(result,config["price_dataset"],expected,cutoff)
     # Primary, ordinary experts, research candidates and bandit are persisted
     # by one ledger transaction. No primary probability is modified.
     stats=record(ledger,result,bundle)
     research=None
     if config.get("continual_research"):
-        from .continual_research import autonomous_audit
         try:
-            research=autonomous_audit(prices,ledger,bundle["model_id"],day,cutoff,config["continual_research"]["output_dir"])
+            research=resume(config,bundle,day)
         except Exception as exc:
             research={"status":"research_failed_after_record","error_type":type(exc).__name__}
     return {"status":"recorded","continual_research":research,"origin":day,"collection":collection,"settlement":settlement,

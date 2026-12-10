@@ -90,8 +90,26 @@ def fit_unified(train,early,late,p_early,p_late,horizon):
     neg,pos=map(float,chosen.split(":"))
     state.update(negative_multiplier=neg,positive_multiplier=pos)
     state["calibration_coverage90"]=diagnostics[chosen]["coverage90"]
+    # Unscaled signed atoms are a real candidate, not only a test reference.
+    # Keep simpler raw magnitude estimates when the tuned distribution loses
+    # on the same development rows. Direction probabilities stay unchanged.
+    def risk(s):
+        v,w=atoms(s,late,p_late,horizon);q=summarize(v,w)["q"]
+        lower=date_mean(late,y<q[:,0]);upper=date_mean(late,y>q[:,2])
+        interval=q[:,2]-q[:,0]+20*np.maximum(q[:,0]-y,0)+20*np.maximum(y-q[:,2],0)
+        return {"crps":date_mean(late,crps(y,v,w)),"coverage90":1-lower-upper,
+                "interval_score":date_mean(late,interval)}
+    tuned=risk(state); reference=fit_atoms(train,horizon,"scaled",False)
+    static=fit_atoms(train,horizon,"static",False)
+    alternatives=[(name,s,risk(s)) for name,s in (("scaled_reference",reference),("static_reference",static)) if s is not None]
+    acceptable=[(name,s,m) for name,s,m in alternatives if m["crps"]<=tuned["crps"] and m["interval_score"]<=tuned["interval_score"] and abs(m["coverage90"]-.9)<=abs(tuned["coverage90"]-.9)]
+    selected="tuned"
+    if acceptable:
+        selected,state,stats=min(acceptable,key=lambda x:(x[2]["crps"],x[2]["interval_score"],x[0]))
+        state.update(negative_multiplier=1.,positive_multiplier=1.,calibration_coverage90=stats["coverage90"])
     return state,{"early_candidates":[{"mode":x["mode"],"recent":x["recent"],"score":float(s)} for s,x in candidates],
-                  "late_scale_scores":scores,"late_tail_calibration":diagnostics,"selected_tail_scale":chosen}
+                  "late_scale_scores":scores,"late_tail_calibration":diagnostics,"selected_tail_scale":chosen,"selected_distribution":selected,"development_tuned_risk":tuned,
+                  "development_reference_risk":{n:m for n,_,m in alternatives}}
 
 def forecast(state,frame,p,horizon):
     v,w=atoms(state,frame,p,horizon)

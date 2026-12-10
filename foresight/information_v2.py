@@ -304,8 +304,11 @@ def evidence_summary(rows, cutoff, history=None):
     historical=memory.summarize(active,rows if history is None else history,cutoff)
     return {**f, **graph, **semantic, **audited, **historical, **sentiment.summarize(active,cutoff), "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
 
-def panel(records, keys):
-    """Join on symbol and exchange close, never a future observed snapshot."""
+def panel(records, keys, delay_minutes=0, observed_before=None):
+    """Frozen post-close delay; never use partial or future receipt windows."""
+    if type(delay_minutes) is not int or not 0<=delay_minutes<=180:
+        raise ValueError("Invalid information delay")
+    cap=stamp(observed_before) if observed_before is not None else None
     cols = ["symbol", "date", "text", "evidence_count"] + COLUMNS
     if keys.empty or not records:
         return pd.DataFrame(columns=cols).astype({"date":"datetime64[ns]"})
@@ -324,7 +327,8 @@ def panel(records, keys):
     for symbol, day in keys[["symbol", "date"]].itertuples(index=False, name=None):
         if day not in closes or symbol not in indexed:
             continue
-        cutoff = closes[day]
+        cutoff = closes[day]+pd.Timedelta(minutes=delay_minutes)
+        if cap is not None and cutoff>cap:continue
         times, group = indexed[symbol]
         lo = bisect_right(times, (cutoff-pd.Timedelta(hours=LOOKBACK_HOURS)).value)
         hi = bisect_right(times, cutoff.value)

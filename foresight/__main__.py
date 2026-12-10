@@ -192,9 +192,9 @@ def main():
                         row["symbol"],row["as_of"],report["observation_cutoff"])
             report["created_at"] = datetime.now(timezone.utc).isoformat()
             if args.ledger:
-                from .adaptive_fusion import attach as attach_fusion
+                from .lifecycle import attach_feedback
                 from .reasoning import attach as attach_reasoning
-                attach_fusion(args.ledger,report,bundle,report["observation_cutoff"])
+                attach_feedback(args.ledger,report,bundle,report["observation_cutoff"])
                 attach_reasoning(report)
                 report["ledger"] = record(args.ledger, report, bundle)
             print(json.dumps(report, indent=2, allow_nan=False))
