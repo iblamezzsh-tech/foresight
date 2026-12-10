@@ -28,3 +28,16 @@ A schema mismatch fails closed at saved-model inference. The main pipeline
 still uses daily bars; source vintages, membership and corporate actions must
 be certified by Data Intelligence independently. No calibrated regime model,
 live predictive advantage, or large-universe SLA is claimed.
+
+## Locked ablation runner
+
+Run from the repository root:
+
+    python -m scripts.world_state_benchmark --prices data/prices.csv --holdout-start YYYY-MM-DD
+
+The cutoff must be fixed before examining results. The runner compares fixed
+regularized logistic candidates on identical eligible keys, with purged
+training labels, date weights, family-addition comparisons and multiplicity-
+adjusted date-block bootstrap intervals. It never changes model weights or
+promotes a feature. The synthetic unit test is a mechanics check, not market
+evidence. Record real-data results separately under an untouched holdout.
