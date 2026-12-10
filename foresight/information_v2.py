@@ -23,7 +23,7 @@ from sklearn.preprocessing import StandardScaler
 
 from .stacking import date_weights
 
-VERSION = "information-v2.1"
+VERSION = "information-v2.2"
 NAME = "information_v2"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 50_000
@@ -54,11 +54,18 @@ METRICS = ("eps", "revenue", "net_income", "operating_margin", "free_cash_flow",
            "guidance_eps", "guidance_revenue", "cash", "debt", "assets",
            "liabilities", "equity", "operating_income", "capex", "cpi",
            "policy_rate", "payrolls", "gdp")
+RATIOS = {"profit_margin": ("net_income", "revenue"),
+          "operating_margin_derived": ("operating_income", "revenue"),
+          "fcf_margin": ("free_cash_flow", "revenue"),
+          "debt_assets": ("debt", "assets"), "cash_assets": ("cash", "assets"),
+          "liabilities_assets": ("liabilities", "assets"), "equity_assets": ("equity", "assets"),
+          "capex_revenue": ("capex", "revenue")}
 COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreement",
            "fact_conflicts", "fact_single_source", "uncertain_share", "positive_share",
            "negative_share", "negation_share", "fresh_share", "filing_share",
            "mean_age_hours"] + ["tag_" + k for k in EVENTS] + [
-               x for k in METRICS for x in ("surprise_" + k, "known_" + k)]
+               x for k in METRICS for x in ("surprise_" + k, "known_" + k)] + [
+               x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)]
 
 def stamp(value):
     t = pd.Timestamp(value)
@@ -78,7 +85,7 @@ def normalized(text):
 def directional(text):
     """Conservative clause-level lexical cues; no inference of price direction."""
     pos = neg = uncertain = negated = 0
-    for clause in re.split(r"[.!?;:]|\b(?:but|however|although)\b", text.casefold()):
+    for clause in re.split(r"[.!?;:]|\b(?:but|however|although)\b", text.casefold().replace("’", "'")):
         if not clause.strip():
             continue
         # Abstain rather than flip polarity for complex negation/speculation.
@@ -100,7 +107,7 @@ def number(value):
     return v
 
 def parse(record):
-    if not isinstance(record, dict) or record.get("schema") != 1:
+    if not isinstance(record, dict) or type(record.get("schema")) is not int or record["schema"] != 1:
         raise ValueError("Unsupported information record schema")
     symbol = field(record, "symbol", 32).upper()
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}", symbol):
@@ -178,7 +185,7 @@ def evidence_summary(rows, cutoff):
     cutoff = stamp(cutoff)
     earliest = cutoff - pd.Timedelta(hours=LOOKBACK_HOURS)
     active = [r for r in rows if earliest < r["observed"] <= cutoff
-              and r["published"] <= cutoff]
+              and earliest < r["published"] <= cutoff]
     if not active:
         return None
     active.sort(key=lambda r: (r["observed"], r["source"], r["id"]))
@@ -190,6 +197,7 @@ def evidence_summary(rows, cutoff):
     independent_agreement = conflicts = single = 0
     texts = []
     numeric = defaultdict(list)
+    ratios = defaultdict(list)
     groups = set()
     for event, docs in sorted(events.items()):
         groups.update(r["source_group"] for r in docs)
@@ -198,9 +206,10 @@ def evidence_summary(rows, cutoff):
         unique = {}
         facts = defaultdict(list)
         for r in docs:
-            unique.setdefault(normalized(r["text"]), r["text"])
+            norm = normalized(r["text"])
+            unique.setdefault(norm, r["text"])
             for key, actual, estimate, estimate_at in r["facts"]:
-                facts[key].append((r["source_group"], actual, estimate))
+                facts[key].append((r["source_group"], norm, actual, estimate))
         distinct = list(unique.values())
         texts.extend(distinct)
         combined = " ".join(distinct)
@@ -208,22 +217,37 @@ def evidence_summary(rows, cutoff):
             tags[name] += int(bool(re.search(pattern, combined, flags=re.I)))
         # Contradictory directional language in a single event remains mixed.
         polarity += np.any(np.array([directional(t) for t in distinct]), axis=0)
+        confirmed = {}
         for (metric, period, unit), values in facts.items():
-            actuals = {a for _, a, _ in values}
-            estimates = {e for _, _, e in values if e is not None}
+            actuals = {a for _, _, a, _ in values}
+            estimates = {e for _, _, _, e in values if e is not None}
             if len(actuals) != 1 or len(estimates) > 1:
                 conflicts += 1
                 continue
-            lineages = {g for g, _, _ in values}
-            if len(lineages) >= 2:
+            lineages = {g for g, _, _, _ in values}
+            # Identical copied text is not independent corroboration even if
+            # the caller supplied different publisher groups.
+            distinct_claim_texts = {t for _, t, _, _ in values}
+            if len(lineages) >= 2 and len(distinct_claim_texts) >= 2:
                 independent_agreement += 1
             else:
                 single += 1
+            actual = next(iter(actuals))
+            confirmed[(metric, period, unit)] = actual
             if estimates:
-                actual, estimate = next(iter(actuals)), next(iter(estimates))
+                estimate = next(iter(estimates))
                 # Symmetric scale, stable near zero; dimensionless and bounded.
                 surprise = (actual - estimate) / max(abs(actual), abs(estimate), 1e-12)
                 numeric[metric].append(surprise)
+        # Financial ratios may combine only facts in this same event, period
+        # and currency/unit. Do not mix incompatible reporting periods.
+        for name, (numerator, denominator) in RATIOS.items():
+            for (metric, period, unit), value in confirmed.items():
+                if metric != numerator:
+                    continue
+                den = confirmed.get((denominator, period, unit))
+                if den is not None and den > 0:
+                    ratios[name].append(float(np.clip(value / den, -100., 100.)))
     n = len(events)
     ages = [(cutoff - r["published"]).total_seconds() / 3600 for r in active]
     f = dict(event_count=n, document_count=len(active), source_groups=len(groups),
@@ -238,13 +262,16 @@ def evidence_summary(rows, cutoff):
     for k in METRICS:
         f["known_"+k] = int(bool(numeric[k]))
         f["surprise_"+k] = float(np.mean(numeric[k])) if numeric[k] else 0.
+    for k in RATIOS:
+        f["ratio_known_"+k] = int(bool(ratios[k]))
+        f["ratio_"+k] = float(np.mean(ratios[k])) if ratios[k] else 0.
     return {**f, "text": "\n".join(texts), "evidence_count": len(active)}
 
 def panel(records, keys):
     """Join on symbol and exchange close, never a future observed snapshot."""
     cols = ["symbol", "date", "text", "evidence_count"] + COLUMNS
     if keys.empty or not records:
-        return pd.DataFrame(columns=cols)
+        return pd.DataFrame(columns=cols).astype({"date":"datetime64[ns]"})
     days = pd.to_datetime(keys.date)
     schedule = mcal.get_calendar("NASDAQ").schedule(start_date=days.min(), end_date=days.max())
     closes = dict(zip(schedule.index, schedule.market_close))
@@ -267,7 +294,7 @@ def panel(records, keys):
         f = evidence_summary(group[lo:hi], cutoff)
         if f is not None:
             result.append({"symbol": symbol, "date": day, **f})
-    return pd.DataFrame(result, columns=cols)
+    return pd.DataFrame(result, columns=cols).astype({"date":"datetime64[ns]"})
 
 def fit(frame):
     """Train on caller's purged keys. Vocabulary and scaler are fitted here only."""

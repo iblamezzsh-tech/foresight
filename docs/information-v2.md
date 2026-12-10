@@ -25,13 +25,13 @@ append-only capture process and source rights are required for real evaluation.
 ## Processing
 
 At each NASDAQ session close, select only documents observed within the
-preceding 72 hours; future records cannot affect features. Group by event ID,
+preceding 72 hours and also published within that window; future records cannot affect features. Group by event ID,
 deduplicate normalized text within the event, retain source lineage and
-suppress conflicting numeric claims. Source agreement is a lineage count, not
-a truth probability. Conservative lexical cues abstain on negated/speculative
+suppress conflicting numeric claims. Source agreement is a lineage and distinct-text count, not
+a truth probability. Exact copied text does not count as independent confirmation. Conservative lexical cues abstain on negated/speculative
 clauses; twelve event categories cover macro and corporate events. Structured
 facts cover 18 metrics, with symmetric relative surprise and explicit presence
-masks. Missing inputs are not neutral evidence. Repeated source reports still
+masks. Eight same-event, same-period, same-unit financial ratios include profit and FCF margins, debt/assets, cash/assets, equity/assets and related measures. Missing inputs are not neutral evidence. Repeated source reports still
 affect document count and text features; cross-event semantic deduplication,
 automatic entity linking, causal inference and multilingual understanding are
 not implemented.

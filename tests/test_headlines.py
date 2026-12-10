@@ -16,6 +16,17 @@ class HeadlineTests(unittest.TestCase):
         self.assertEqual(result["target"],"2024-07-08")
         self.assertNotIn("title",result["articles"][0])
         self.assertGreater(matrix([result]).nnz,0)
+    def test_snapshot_write_failure_does_not_publish_partial_json(self):
+        import tempfile
+        from pathlib import Path
+        from foresight.headlines import append_snapshots
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(ValueError):
+                append_snapshots(root,{"origin":"2024-07-02","snapshots":[float("nan")],"missing_symbols":[]})
+            self.assertEqual(list(Path(root).iterdir()),[])
+            result={"origin":"2024-07-02","snapshots":[],"missing_symbols":["X"]}
+            self.assertEqual(append_snapshots(root,result)["status"],"recorded")
+            self.assertEqual(append_snapshots(root,result)["status"],"already_recorded")
     def test_insufficient_data_fails_closed(self):
         self.assertIsNone(fit_headline_expert([],{},"2025-01-01T00:00:00Z")["model"])
     @patch("foresight.headlines.origin_window_open",return_value=True)

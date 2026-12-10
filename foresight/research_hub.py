@@ -158,7 +158,7 @@ def fit(prices,train,raw,cutoff):
                                 "train_label_end":tr.label_end.max().date().isoformat()}
     if information.NAME in raw:
         frame=information.panel(raw[information.NAME],train)
-        tr=frame.merge(train[["symbol","date","target"]],on=["symbol","date"],validate="one_to_one")
+        tr=frame.merge(train[["symbol","date","target"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
         tr=tr.dropna(subset=["target"])
         model=information.fit(tr)
         state["status"][information.NAME]={"status":"trained_shadow" if model is not None else "unavailable",

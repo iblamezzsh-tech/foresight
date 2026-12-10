@@ -9,6 +9,10 @@ class FilingReactionTests(unittest.TestCase):
                           "accession":["a"],"form":["8-K"],"date_uncertain":["no"]})
         e=align(raw,["X"],"2024-07-01","2024-07-10")
         self.assertEqual(e.event_date.iloc[0],pd.Timestamp("2024-07-05"))
+    def test_unknown_filing_date_certainty_rejected(self):
+        raw=pd.DataFrame({"ticker":["X"]*3,"filing_date":["2024-07-03"]*3,
+             "accession":["a","b","c"],"form":["8-K"]*3,"date_uncertain":[None,"unknown","yes"]})
+        self.assertTrue(align(raw,["X"],"2024-07-01","2024-07-10").empty)
     def test_prefix_and_pre_event_scaling(self):
         dates=pd.bdate_range("2024-01-01",periods=8)
         p=pd.DataFrame({"date":dates,"symbol":"X","close":np.arange(100.,108.),
