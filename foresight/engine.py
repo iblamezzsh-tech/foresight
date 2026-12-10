@@ -364,7 +364,7 @@ def forecast_panel(bundle,data,research_pred=None):
                     "development_probability_bin":empirical,
                     "sensitivity":sensitivity(bundle,latest.iloc[[i]],reference_p[i]) if online_weights is None else sensitivity({**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],reference_p[i]),
                     "sensitivity_scope":"reference_core_only",
-                    "group_sensitivity":grouped_sensitivity(bundle if online_weights is None else {**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],p[i]),
+                    "group_sensitivity":grouped_sensitivity(bundle if online_weights is None else {**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],reference_p[i]),
                     "online_policy":bundle["online_policy"],"online_weights":online_weights[i] if online_weights is not None else None,
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})

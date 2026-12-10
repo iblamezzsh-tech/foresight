@@ -21,6 +21,11 @@ class CognitiveCoreTests(unittest.TestCase):
         self.assertNotEqual(s["policy"],"reference")
         p,d=apply(s,late,np.full(len(late),.5),pred)
         self.assertLess(np.mean((p-late.target)**2),.1)
+        from foresight.unified import forecast
+        risk={"mode":"static","multiplier":1.,"negative":[-.02]*64,"positive":[.03]*64}
+        joint=forecast(risk,late,p,3)
+        np.testing.assert_allclose(joint["p_up"],p,atol=1e-12)
+        np.testing.assert_allclose(joint["mean"],.03*p-.02*(1-p),atol=1e-12)
         self.assertGreater(d[0]["effective_weights"].get("neural_world",0),0.)
         self.assertGreaterEqual(d[0]["effective_weights"]["reference"],.2-1e-9)
         missing,details=apply(s,late,np.full(len(late),.5),{})
