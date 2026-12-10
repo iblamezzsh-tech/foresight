@@ -23,9 +23,12 @@ from sklearn.preprocessing import StandardScaler
 
 from .stacking import date_weights
 from .information_graph import GRAPH_COLUMNS, build as build_graph, latest_versions
-from . import information_semantics as semantics, information_evidence as evidence
+from . import information_semantics as semantics, information_evidence as evidence, information_memory as memory
+from . import information_sentiment as sentiment
 
-VERSION = "information-v2.5"
+VERSION = "information-v2.7"
+MEMORY_VERSION = "information-v2.6"
+LEGACY_VERSION = "information-v2.5"
 NAME = "information_v2"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 50_000
@@ -68,6 +71,14 @@ COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreem
            "mean_age_hours"] + ["tag_" + k for k in EVENTS] + [
                x for k in METRICS for x in ("surprise_" + k, "known_" + k)] + [
                x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)] + list(GRAPH_COLUMNS) + list(semantics.CLAIM_COLUMNS) + list(evidence.EVIDENCE_COLUMNS)
+
+LEGACY_COLUMNS = tuple(COLUMNS)
+COLUMNS += list(memory.COLUMNS)
+# Old surprise features may use an estimate published after the first story.
+# New fitted models use only the strict first-release features instead.
+MEMORY_MODEL_COLUMNS=tuple(c for c in COLUMNS if not c.startswith(("surprise_","known_")))
+COLUMNS += list(sentiment.COLUMNS)
+MODEL_COLUMNS=[c for c in COLUMNS if not c.startswith(("surprise_","known_"))]
 
 def stamp(value):
     if not isinstance(value, (str, pd.Timestamp)) and not hasattr(value, "tzinfo"):
@@ -162,7 +173,9 @@ def parse(record):
     related = record.get("related_symbols", [])
     if not isinstance(related,list) or len(related)>32 or any(not isinstance(s,str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}",s) for s in related):
         raise ValueError("Invalid related symbols")
+    annotation=sentiment.parse_annotation(record["sentiment"]) if "sentiment" in record else None
     return dict(symbol=symbol, source=source, source_group=group, event_id=event,
+                sentiment=annotation,
                 publisher=publisher, document_key=document_key, related_symbols=tuple(sorted(set(related))),
                 id=ident, url=url, published=published, observed=observed,
                 text=text, kind=kind, facts=tuple(sorted(facts)))
@@ -190,7 +203,7 @@ def load_bytes(raw):
         out.append(row)
     return out
 
-def evidence_summary(rows, cutoff):
+def evidence_summary(rows, cutoff, history=None):
     """Only accepts observed records at/before cutoff; suppress conflicting facts."""
     cutoff = stamp(cutoff)
     earliest = cutoff - pd.Timedelta(hours=LOOKBACK_HOURS)
@@ -288,7 +301,8 @@ def evidence_summary(rows, cutoff):
     for k in RATIOS:
         f["ratio_known_"+k] = int(bool(ratios[k]))
         f["ratio_"+k] = float(np.mean(ratios[k])) if ratios[k] else 0.
-    return {**f, **graph, **semantic, **audited, "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
+    historical=memory.summarize(active,rows if history is None else history,cutoff)
+    return {**f, **graph, **semantic, **audited, **historical, **sentiment.summarize(active,cutoff), "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
 
 def panel(records, keys, delay_minutes=0, observed_before=None):
     """Frozen post-close delay; never use partial or future receipt windows."""
@@ -318,7 +332,8 @@ def panel(records, keys, delay_minutes=0, observed_before=None):
         times, group = indexed[symbol]
         lo = bisect_right(times, (cutoff-pd.Timedelta(hours=LOOKBACK_HOURS)).value)
         hi = bisect_right(times, cutoff.value)
-        f = evidence_summary(group[lo:hi], cutoff)
+        memory_lo=bisect_right(times,(cutoff-pd.Timedelta(days=memory.MEMORY_DAYS)).value)
+        f = evidence_summary(group[lo:hi], cutoff, history=group[memory_lo:hi])
         if f is not None:
             result.append({"symbol": symbol, "date": day, **f})
     return pd.DataFrame(result, columns=cols).astype({"date":"datetime64[ns]"})
@@ -327,13 +342,17 @@ def fit_base(frame):
     """Train on caller's purged keys. Vocabulary and scaler are fitted here only."""
     if len(frame) < MIN_ROWS or frame.date.nunique() < MIN_DATES or frame.target.nunique() != 2:
         return None
+    if frame.duplicated(["symbol","date"]).any() or not frame.target.isin([0,1]).all():
+        raise ValueError("Invalid information training keys or labels")
+    if "label_end" in frame and not (frame.label_end>frame.date).all():
+        raise ValueError("Invalid information label maturity")
     word = TfidfVectorizer(ngram_range=(1, 2), max_features=8192,
                            sublinear_tf=True, token_pattern=r"(?u)\b\w+\b")
     char = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5),
                            max_features=8192, sublinear_tf=True)
     scaler = StandardScaler()
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
-    numeric=csr_matrix(scaler.fit_transform(frame[COLUMNS]))
+    numeric=csr_matrix(scaler.fit_transform(frame[MODEL_COLUMNS]))
     text=hstack([word.fit_transform(texts),char.fit_transform(texts)],format="csr")
     x=hstack([numeric,text],format="csr")
     from sklearn.decomposition import TruncatedSVD
@@ -347,19 +366,35 @@ def fit_base(frame):
         model=LogisticRegression(C=.03,max_iter=1000,random_state=42)
         model.fit(matrix,frame.target.astype(int),sample_weight=date_weights(frame)*len(frame))
         models[name]=model
+    # A genuinely nonlinear candidate, trained only on sufficiently large
+    # development data. Never select it by inspecting the final holdout.
+    nonlinear=None
+    if len(frame)>=500 and frame.date.nunique()>=180:
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        from threadpoolctl import threadpool_limits
+        nonlinear=HistGradientBoostingClassifier(max_iter=64,max_leaf_nodes=15,
+            min_samples_leaf=30,l2_regularization=5.,learning_rate=.06,early_stopping=False,random_state=42)
+        with threadpool_limits(limits=1):
+            nonlinear.fit(numeric.toarray(),frame.target.astype(int),sample_weight=date_weights(frame)*len(frame))
     return {"version":VERSION,"word":word,"char":char,"scaler":scaler,"models":models,
-            "latent":latent,"variant":"joint"}
+            "latent":latent,"variant":"joint","nonlinear":nonlinear}
 
 def predict_variants(state, frame):
-    if state["version"] != VERSION:
+    if state["version"] not in (VERSION,MEMORY_VERSION,LEGACY_VERSION):
         raise ValueError("Unsupported information model version")
+    columns=list(LEGACY_COLUMNS) if state["version"]==LEGACY_VERSION else list(MEMORY_MODEL_COLUMNS) if state["version"]==MEMORY_VERSION else MODEL_COLUMNS
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
-    numeric=csr_matrix(state["scaler"].transform(frame[COLUMNS]))
+    numeric=csr_matrix(state["scaler"].transform(frame[columns]))
     text=hstack([state["word"].transform(texts),state["char"].transform(texts)],format="csr")
     matrices={"joint":hstack([numeric,text],format="csr"),"structured":numeric,"text":text}
     if state["latent"] is not None:
         matrices["latent_joint"]=hstack([numeric,csr_matrix(state["latent"].transform(text))],format="csr")
-    return {name:model.predict_proba(matrices[name])[:,1] for name,model in state["models"].items()}
+    out={name:model.predict_proba(matrices[name])[:,1] for name,model in state["models"].items()}
+    if state.get("nonlinear") is not None:
+        from threadpoolctl import threadpool_limits
+        with threadpool_limits(limits=1):
+            out["nonlinear_structured"]=state["nonlinear"].predict_proba(numeric.toarray())[:,1]
+    return out
 
 def predict_base(state,frame):
     return predict_variants(state,frame)[state["variant"]]
