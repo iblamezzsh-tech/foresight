@@ -10,7 +10,7 @@ import pandas as pd
 from .ledger import connect
 from .sessions import origin_window_open
 
-POLICY="bandit_v1"
+POLICY="bandit_v2"
 MIN_COHORTS=30
 HALF_LIFE=60.
 PRIOR_STRENGTH=10.
@@ -63,13 +63,18 @@ def from_ledger(path,model_id,arms,symbols,origin,now):
     try:
         rows=db.execute("""SELECT f.model_id,f.symbol,f.origin,f.target,f.created_at,
            f.p,o.actual_return,o.settled_at FROM forecasts f JOIN outcomes o
-           USING(model_id,symbol,origin,horizon) WHERE f.status='expert'
+           USING(model_id,symbol,origin,horizon) WHERE f.status IN ('expert','research')
            AND f.horizon=3 AND f.target<?""",(origin,)).fetchall()
     finally:db.close()
     prefix=model_id+":expert:"
     keys=("arm","symbol","origin","target","created_at","p","actual_return","settled_at")
-    return select([dict(zip(keys,(r[0][len(prefix):],*r[1:]))) for r in rows if r[0].startswith(prefix)],
-                  arms,symbols,origin,now)
+    selected=[]
+    for r in rows:
+        if r[0].startswith(prefix):name=r[0][len(prefix):]
+        elif r[0]==model_id+":research:deep":name="deep"
+        else:continue
+        selected.append(dict(zip(keys,(name,*r[1:]))))
+    return select(selected,arms,symbols,origin,now)
 
 def attach(path,report,bundle,now):
     if bundle["horizon"]!=3:raise ValueError("Bandit requires three sessions")
@@ -80,9 +85,17 @@ def attach(path,report,bundle,now):
     arms=set(forecasts[0]["expert_probabilities"])
     if any(set(f["expert_probabilities"])!=arms for f in forecasts):
         raise ValueError("Inconsistent expert set")
+    deep="deep" in bundle.get("research_shadow",{}).get("models",{})
+    if deep:
+        if not all(f.get("research_experts",{}).get("deep",{}).get("status")=="shadow_prediction" for f in forecasts):
+            report["bandit"]={"policy":POLICY,"status":"unavailable","reason":"incomplete_deep_cohort"}
+            return report
+        arms.add("deep")
     policy=from_ledger(path,bundle["model_id"],arms,symbols,report["forecast_as_of"],now)
+    action=policy["action"]
     for f in forecasts:
-        f["bandit_shadow"]={"policy":POLICY,"action":policy["action"],
-            "p_up":float(f["expert_probabilities"][policy["action"]]),"weight":0.}
+        value=f["research_experts"]["deep"]["p_up"] if action=="deep" else f["expert_probabilities"][action]
+        f["bandit_shadow"]={"policy":POLICY,"action":action,
+            "p_up":float(value),"weight":0.}
     report["bandit"]=policy
     return report

@@ -50,3 +50,5 @@ archive remains untouched; the deep expert trains only in new research-enabled
 runs. Run python -m foresight autonomous --config config.json --cycles 1.
 Cycles can be increased explicitly (maximum 96); default one cycle. No
 claim of predictive advantage is made from synthetic tests or implementation.
+
+Bandit v2 includes the deep expert when trained and available for every target. It refuses incomplete deep cohorts rather than silently changing the arm set. The selected action and reward diagnostics are recorded atomically in an immutable policy_decisions table. The original research archive is untouched.

@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS outcomes(
  PRIMARY KEY(model_id,symbol,origin,horizon),
  FOREIGN KEY(model_id,symbol,origin,horizon) REFERENCES forecasts(model_id,symbol,origin,horizon)
 );
+CREATE TABLE IF NOT EXISTS policy_decisions(
+ model_id TEXT NOT NULL, origin TEXT NOT NULL, policy TEXT NOT NULL,
+ action TEXT NOT NULL, details TEXT NOT NULL,
+ PRIMARY KEY(model_id,origin,policy)
+);
+CREATE TRIGGER IF NOT EXISTS immutable_policy_update BEFORE UPDATE ON policy_decisions BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_policy_delete BEFORE DELETE ON policy_decisions BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_f_update BEFORE UPDATE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_f_delete BEFORE DELETE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_o_update BEFORE UPDATE ON outcomes BEGIN SELECT RAISE(ABORT,'immutable'); END;
@@ -86,8 +93,18 @@ def record(path,report,bundle):
                 if "bandit_shadow" in f:
                     b=f["bandit_shadow"]
                     from .bandit import POLICY
-                    if b["policy"]!=POLICY or b["weight"]!=0 or b["action"] not in f.get("expert_probabilities",{}) or b["p_up"]!=f["expert_probabilities"][b["action"]]:
+                    action=b["action"]
+                    source=(f.get("research_experts",{}).get("deep",{}).get("p_up") if action=="deep" else f.get("expert_probabilities",{}).get(action))
+                    if b["policy"]!=POLICY or b["weight"]!=0 or source is None or b["p_up"]!=source:
                         raise ValueError("Invalid bandit shadow")
+                    policy=report.get("bandit",{})
+                    if policy.get("policy")!=POLICY or policy.get("action")!=action:
+                        raise ValueError("Missing consistent policy provenance")
+                    detail=json.dumps(policy,sort_keys=True,allow_nan=False)
+                    key=(bundle["model_id"],latest,POLICY)
+                    prev=db.execute("SELECT action,details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",key).fetchone()
+                    if prev is not None and prev!=(action,detail):raise ValueError("Attempted policy revision")
+                    if prev is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,action,detail))
                     entries.append((bundle["model_id"]+":policy:"+POLICY,b["p_up"],"research","bandit"))
                 for mid,p,status,category in entries:
                     key=(mid,f["symbol"],latest,bundle["horizon"])
