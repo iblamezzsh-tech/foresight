@@ -21,7 +21,11 @@ def compare(store,left,right,cutoff,*,kind="price",metric="close",mode="observed
     b=b.loc[b.metric==metric,cols]
     join=a.merge(b,on=["instrument_id","effective_on"],how="outer",suffixes=("_left","_right"),indicator=True)
     if expected_keys is not None:
+        from datetime import date
+        from .data_records import identifier
         keys=pd.DataFrame(expected_keys,columns=["instrument_id","effective_on"]).drop_duplicates()
+        keys["instrument_id"]=keys.instrument_id.map(identifier)
+        keys["effective_on"]=keys.effective_on.map(lambda d:date.fromisoformat(d).isoformat())
         if keys.empty or keys.isna().any().any():
             raise ValueError("Invalid expected coverage keys")
         join=keys.merge(join,on=["instrument_id","effective_on"],how="left",validate="one_to_one")

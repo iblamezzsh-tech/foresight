@@ -124,3 +124,32 @@ class V3Tests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"lease lost"):
             _finish(self.w,"market:ID","first","success",checkpoint="2024-07-05")
         _finish(self.w,"market:ID","second","success",checkpoint="2024-07-05")
+
+
+    def test_market_identity_rebinding_rejected(self):
+        from foresight.data_capture import _bind_identities
+        _bind_identities(self.w,{"X":"ID"})
+        _bind_identities(self.w,{"X":"ID"})
+        with self.assertRaisesRegex(ValueError,"already bound"):
+            _bind_identities(self.w,{"X":"OTHER"})
+        with self.assertRaisesRegex(ValueError,"already bound"):
+            _bind_identities(self.w,{"Y":"ID"})
+
+    def test_bulk_ingestion_benchmark(self):
+        # Deterministic generated workload, not external market data.
+        import time
+        start=time.perf_counter()
+        rows=[]
+        for i in range(20000):
+            r=rec("2024-07-03","2024-07-03T18:00:00Z",100+i/1000)
+            r[0]="B"+str(i)
+            rows.append(r)
+        data=batch(rows)
+        with patch("foresight.data_records.utc",side_effect=lambda v=None:utc(T if v is None else v)):
+            self.assertEqual(self.store.ingest("bench",data)["added"],20000)
+            self.assertEqual(self.store.ingest("bench",data)["added"],0)
+        elapsed=time.perf_counter()-start
+        start=time.perf_counter()
+        self.assertEqual(len(self.store.asof("bench",T)),20000)
+        query=time.perf_counter()-start
+        print(f"DATA_V3_SYNTHETIC_BENCH rows=20000 ingest_and_idempotent_replay_seconds={elapsed:.3f} asof_seconds={query:.3f}",flush=True)

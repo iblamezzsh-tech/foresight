@@ -87,6 +87,7 @@ def main(argv=None):
     rc.add_argument("--end")
     rc.add_argument("--rtol",type=float,default=.005)
     rc.add_argument("--atol",type=float,default=0)
+    rc.add_argument("--expected-keys",help="CSV instrument_id,effective_on for explicit coverage")
     mo=sub.add_parser("data-monitor")
     mo.add_argument("--plan")
     ma=sub.add_parser("maintain")
@@ -205,9 +206,12 @@ def main(argv=None):
                             "rows":len(f),"source_certification":"not_independently_verified"}
                 elif args.command=="records-compare":
                     from .data_quality import compare
+                    expected=None
+                    if args.expected_keys:
+                        expected=pd.read_csv(args.expected_keys,dtype=str,keep_default_na=False)[["instrument_id","effective_on"]].values.tolist()
                     f,result=compare(store,args.left,args.right,args.cutoff,kind=args.kind,metric=args.metric,
                         mode=args.mode,archive_cutoff=args.archive_cutoff,start=args.start,end=args.end,
-                        rtol=args.rtol,atol=args.atol)
+                        rtol=args.rtol,atol=args.atol,expected_keys=expected)
                 else:
                     from .data_features import feature_panel,quality_gate
                     f,result=feature_panel(store,args.provider,args.instruments,args.start,args.end,

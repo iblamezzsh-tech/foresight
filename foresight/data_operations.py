@@ -161,8 +161,11 @@ def monitor(w,plan=None):
             for instrument in mapping.values():
                 job="market:"+instrument
                 if job not in known:alerts.append({"job":job,"reason":"job_not_started"})
-                actual=db.execute("""SELECT MAX(effective_on) FROM data_records WHERE provider=?
-                    AND instrument_id=? AND kind='price' AND metric='close' AND value IS NOT NULL""",(PROVIDER,instrument)).fetchone()[0]
+                # A null revision supersedes its earlier non-null value.
+                latest=db.execute("""SELECT effective_on,value FROM data_records WHERE provider=?
+                    AND instrument_id=? AND kind='price' AND metric='close'
+                    ORDER BY effective_on DESC,revision DESC LIMIT 1""",(PROVIDER,instrument)).fetchone()
+                actual=latest["effective_on"] if latest is not None and latest["value"] is not None else None
                 if actual!=day:alerts.append({"job":job,"reason":"missing_latest_close","latest":actual})
         else:
             alerts.append({"reason":"no_expected_universe_supplied"})

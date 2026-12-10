@@ -60,3 +60,17 @@ from such a dataset, including delisted securities. Exact publication timestamps
 must be independently validated. Offline tests are not live provider or
 million-row performance certification. V3 feature outputs remain a separate
 data interface; no modification or promotion of the frozen Prediction Core.
+
+
+## Identity and benchmark
+
+Observed Yahoo capture persistently binds the explicit ticker-to-instrument
+mapping, including prior V2 capture manifests. Conflicting reassignments
+fail closed rather than silently relabeling history. This does not resolve
+real ticker reuse/renames; use verified historical identifiers in a separate
+provider archive.
+
+The expected-key reconciliation scope can be passed via --expected-keys
+with an instrument_id,effective_on CSV. The regression suite includes a
+20,000-row synthetic ingestion, idempotent replay and as-of retrieval benchmark
+and prints timings to CI logs. It is not a live market performance benchmark.

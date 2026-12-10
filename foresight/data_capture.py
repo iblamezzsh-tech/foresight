@@ -4,6 +4,7 @@ Yahoo timestamps here are upper bounds based on actual observation, not a
 historical vendor publication clock. No inferred membership or action coverage.
 """
 from __future__ import annotations
+from contextlib import closing
 import io
 import json
 import math
@@ -23,6 +24,32 @@ METRICS={"Open":("price","open","USD"),"High":("price","high","USD"),
          "Dividends":("action","cash_dividend","USD")}
 
 
+def _bind_identities(w,mapping):
+    """Prevent accidental ticker relabeling in this observed-only feed.
+
+    No historical alias resolution is inferred. A vendor-backed historical
+    identifier archive must use a separate provider namespace/import.
+    """
+    with closing(w.connect()) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS market_capture_identity(
+            ticker TEXT PRIMARY KEY, instrument TEXT UNIQUE NOT NULL, bound_at TEXT NOT NULL)""")
+        db.execute("BEGIN IMMEDIATE")
+        # V2 snapshots already record mappings. Seed the table from those
+        # manifests, rejecting conflicting historical local declarations.
+        for row in db.execute("SELECT spec FROM snapshots WHERE provider='yfinance' AND dataset LIKE 'capture-market:%'"):
+            prior=json.loads(row["spec"]).get("identity_mapping",{})
+            for ticker,instrument in prior.items():
+                db.execute("INSERT OR IGNORE INTO market_capture_identity VALUES(?,?,?)",(ticker,instrument,utc()))
+                pair=db.execute("SELECT instrument FROM market_capture_identity WHERE ticker=?",(ticker,)).fetchone()
+                if pair is None or pair[0]!=instrument:
+                    raise ValueError("Conflicting historical capture identity declarations")
+        for ticker,instrument in sorted(mapping.items()):
+            db.execute("INSERT OR IGNORE INTO market_capture_identity VALUES(?,?,?)",(ticker,instrument,utc()))
+            pair=db.execute("SELECT instrument FROM market_capture_identity WHERE ticker=?",(ticker,)).fetchone()
+            if pair is None or pair[0]!=instrument:
+                raise ValueError("Observed capture identity is already bound")
+
+
 def capture_market(w,mapping,*,start=None,end=None):
     """Archive provider response and append only new or changed logical values.
 
@@ -38,6 +65,7 @@ def capture_market(w,mapping,*,start=None,end=None):
     mapping={identifier(k):identifier(v) for k,v in mapping.items()}
     if any(k!=k.upper() or k.startswith("CTX:") for k in mapping):
         raise ValueError("Use uppercase provider tickers, not context aliases")
+    _bind_identities(w,mapping)
     day=latest_completed().date().isoformat()
     end=end or day
     start=start or end
