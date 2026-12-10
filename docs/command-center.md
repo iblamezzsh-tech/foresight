@@ -42,3 +42,40 @@ Normal repository CI also discovers these tests. Synthetic fixtures demonstrate
 interface correctness only, never forecasting ability. Actual data feeds and live
 approval remain outside scope. No existing model artifacts are changed; new model
 identities may change because the repository hashes installed Python source files.
+
+
+## V2 operational control plane
+
+Enable a dedicated persistent monitor (the state DB must be separate from registry,
+ledger and report):
+
+    python -m foresight command-center --report data/forecast.json --ledger data/experience.db --state artifacts/command-center.db --interval 30
+
+Or consume the existing autonomous command's JSONL output:
+
+    python -m foresight command-center --cycle-journal data/cycles.jsonl --ledger data/experience.db --state artifacts/command-center.db
+
+The native autonomous command is run separately, under its existing policy. The
+monitor never starts collection, training, settlement or promotion automatically.
+If no report is supplied, the latest successful envelope with a forecast is the
+report; a subsequent failure is not masked by reusing an old forecast.
+
+A single polling worker collects independently of HTTP. The HTTP interface
+returns its most recent successful sample and a degraded/staleness marker on
+collection failure. Restarting preserves operational history. Checks distinguish
+pass/fail/unknown; failures open incidents, repeated failures update occurrences,
+pass resolves, unknown does not resolve. Incident IDs are model-scoped except
+source checks. Previous-model open incidents remain visible as previous scope,
+not automatically resolved. State DB is tied to its configured source paths and
+model selector. Use a new state DB for a different configuration. Samples (10,000)
+and transition history (20,000) are capped; incident records are retained.
+Exact cohort reconciliation compares symbol coverage, target sessions and primary
+probabilities against the immutable prospective ledger in one read transaction.
+A missing recorded cohort is unknown (a report need not have been recorded).
+A Brier value is descriptive, never automatic live approval.
+
+No public listener, authentication, external alert delivery, write-back, or
+distributed exactly-once scheduling is provided. Local polling is not a live
+market feed. Tests cover restart, deduplication, unknown evidence, recovery,
+scope isolation, foreign DB protection, native cycle envelope, cohort mismatch,
+and degraded sampler behavior.

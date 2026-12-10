@@ -16,12 +16,12 @@ MAX_MANIFEST = 256 * 1024
 MAX_ROWS = 200
 MODEL_ID = re.compile(r"[a-f0-9]{24}")
 MODULES = {
-    "Data Intelligence": ("pit_data", "reproducibility"),
+    "Data Intelligence": ("data_intelligence", "pit_data", "reproducibility"),
     "Information Intelligence": ("research",),
     "World-State & Feature Intelligence": ("world_state", "features", "drift"),
     "Prediction Core": ("forecasts", "cognitive_core"),
     "Research & Validation": ("evidence", "metrics", "scenario_research", "calibration"),
-    "Learning & Memory": ("ledger", "review_state", "online_learning"),
+    "Learning & Memory": ("ledger", "review_state", "online_learning", "adaptive_fusion", "bandit"),
     "Reliability & Operations": ("observation_cutoff", "excluded_stale_symbols"),
 }
 
@@ -47,8 +47,15 @@ def _read(path, limit):
     return data
 
 
+def _float(value):
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("Non-finite JSON number")
+    return parsed
+
+
 def _decode(data):
-    return json.loads(data, parse_constant=_reject_constant, object_pairs_hook=_pairs)
+    return json.loads(data, parse_constant=_reject_constant, parse_float=_float, object_pairs_hook=_pairs)
 
 
 def _number(value):
@@ -164,7 +171,7 @@ def _registry(root, preferred):
             "integrity_verified": False}
 
 
-def ledger_snapshot(path, model_id, completed):
+def ledger_snapshot(path, model_id, completed, forecast=None):
     """Read a single consistent SQLite snapshot, without schema creation."""
     if not MODEL_ID.fullmatch(model_id):
         raise ValueError("Invalid model ID")
@@ -193,6 +200,25 @@ def ledger_snapshot(path, model_id, completed):
             FROM forecasts f LEFT JOIN outcomes o USING(model_id,symbol,origin,horizon)
             WHERE f.model_id=? ORDER BY f.origin DESC,f.symbol,f.horizon LIMIT ?
         """, (model_id, MAX_ROWS))]
+        cohort = None
+        if forecast:
+            # Exact same read transaction as outcome aggregates; compare every
+            # symbol, not just the first 200 displayed rows.
+            recorded = {r["symbol"]:dict(r) for r in db.execute("""
+                SELECT symbol,target,p FROM forecasts
+                WHERE model_id=? AND origin=? AND horizon=?
+            """,(model_id,forecast["forecast_as_of"],forecast["horizon_sessions"]))}
+            expected = {r["symbol"]:r for r in forecast["forecasts"]}
+            shared = recorded.keys() & expected.keys()
+            mismatches = sorted(s for s in shared if
+                recorded[s]["target"] != expected[s]["target_session"] or
+                abs(recorded[s]["p"]-expected[s]["p_up"]) > 1e-10)
+            missing = sorted(expected.keys()-recorded.keys())
+            unexpected = sorted(recorded.keys()-expected.keys())
+            cohort = {"recorded":len(recorded),"expected":len(expected),
+                      "missing":len(missing),"unexpected":len(unexpected),"mismatched":len(mismatches),
+                      "missing_examples":missing[:20],"unexpected_examples":unexpected[:20],
+                      "mismatch_examples":mismatches[:20]}
         audits = []
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settlement_audit'").fetchone():
             audits = [dict(row) for row in db.execute("""
@@ -202,7 +228,7 @@ def ledger_snapshot(path, model_id, completed):
         db.rollback()
     return {"status": "available" if counts["total"] else "empty",
             "model_id": model_id, "last_completed_session": completed,
-            "counts": counts, "rows": rows, "audit": audits, "row_limit": MAX_ROWS,
+            "counts": counts, "rows": rows, "audit": audits, "row_limit": MAX_ROWS, "cohort": cohort,
             "metric_scope": "All recorded settled rows for selected model; descriptive, not a validated edge"}
 
 
@@ -211,7 +237,32 @@ def _failure(exc):
             "error_type": type(exc).__name__}
 
 
-def snapshot(report_path=None, registry=None, ledger=None, model_id=None, completed=None, now=None):
+def read_cycle(path):
+    """Native autonomy.run emits a JSONL envelope; accept the latest event."""
+    path = Path(path)
+    if path.suffix.lower() == ".jsonl":
+        with path.open("rb") as stream:
+            stream.seek(0,2)
+            size = stream.tell()
+            stream.seek(max(0,size-MAX_REPORT-1))
+            raw = stream.read(MAX_REPORT+1)
+        if size > MAX_REPORT:
+            cut = raw.find(b"\n")
+            if cut < 0:
+                raise ValueError("Cycle event exceeds size limit")
+            raw = raw[cut+1:]
+        lines = raw.splitlines()
+        if not lines:
+            raise ValueError("Empty cycle journal")
+        event = _decode(lines[-1])
+    else:
+        event = _decode(_read(path,MAX_REPORT))
+    if not isinstance(event,dict) or not isinstance(event.get("status"),str):
+        raise ValueError("Invalid autonomous cycle")
+    return event
+
+
+def snapshot(report_path=None, registry=None, ledger=None, model_id=None, completed=None, now=None, cycle_path=None):
     now = now or datetime.now(timezone.utc)
     if model_id is not None and not MODEL_ID.fullmatch(model_id):
         raise ValueError("Invalid model ID")
@@ -228,6 +279,19 @@ def snapshot(report_path=None, registry=None, ledger=None, model_id=None, comple
             alerts.append("Forecast report is unavailable or invalid.")
     else:
         result["sources"]["report"] = {"status": "not_configured"}
+    result["cycle"] = None
+    if cycle_path:
+        try:
+            cycle = read_cycle(cycle_path)
+            result["cycle"] = {k:cycle[k] for k in ("status","origin","collection","maintenance","information_capture","settlement","continual_research","error_type","consecutive_failures") if k in cycle}
+            result["sources"]["cycle"] = {"status":"available"}
+            # A successful cycle can be the report producer when no explicit
+            # report was configured; failure never reuses an earlier result.
+            if not report_path and cycle.get("forecast") is not None:
+                data = _report(cycle["forecast"])
+                result["sources"]["report"] = {"status":"available","producer":"autonomous"}
+        except (OSError,ValueError,TypeError,OverflowError,RecursionError) as exc:
+            result["sources"]["cycle"] = _failure(exc)
     selected = model_id or (data["model_id"] if data else None)
     result["selected_model"] = selected
     if data and selected != data["model_id"]:
@@ -235,6 +299,7 @@ def snapshot(report_path=None, registry=None, ledger=None, model_id=None, comple
         data = None
         result["sources"]["report"] = {"status": "model_mismatch"}
     result["forecast"] = None
+    result["coverage"] = {"excluded_stale_symbols": data.get("excluded_stale_symbols") if data else None}
     result["modules"] = {}
     if data:
         cutoff = data.get("observation_cutoff")
@@ -250,7 +315,7 @@ def snapshot(report_path=None, registry=None, ledger=None, model_id=None, comple
         try:
             if completed is None:
                 from .sessions import latest_completed
-                completed = latest_completed().date().isoformat()
+                completed = latest_completed(now).date().isoformat()
         except (ValueError, RuntimeError, ImportError, OSError):
             completed = None
         if completed is not None and latest_target <= completed:
@@ -282,8 +347,8 @@ def snapshot(report_path=None, registry=None, ledger=None, model_id=None, comple
         try:
             if completed is None:
                 from .sessions import latest_completed
-                completed = latest_completed().date().isoformat()
-            result["sources"]["ledger"] = ledger_snapshot(ledger, selected, _date(completed))
+                completed = latest_completed(now).date().isoformat()
+            result["sources"]["ledger"] = ledger_snapshot(ledger, selected, _date(completed), data)
             if result["sources"]["ledger"]["counts"]["matured_unsettled"]:
                 alerts.append("Recorded forecasts have matured without settlement.")
         except (OSError, ValueError, sqlite3.Error, RuntimeError, ImportError) as exc:
@@ -304,18 +369,42 @@ def main(argv=None):
     parser.add_argument("--model-id")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--snapshot", action="store_true", help="Print JSON and exit")
+    parser.add_argument("--cycle-journal", help="Existing native autonomy output JSON/JSONL")
+    parser.add_argument("--state", help="Dedicated Command Center SQLite state; enables persistent monitoring")
+    parser.add_argument("--interval", type=int, default=30, help="Monitor seconds, 5..3600")
     args = parser.parse_args(argv)
     if args.model_id is not None and not MODEL_ID.fullmatch(args.model_id):
         parser.error("invalid model ID")
     if not 1024 <= args.port <= 65535:
         parser.error("port must be between 1024 and 65535")
+    if not 5 <= args.interval <= 3600:
+        parser.error("interval must be 5..3600 seconds")
+    from .command_center_ops import checks, Store, Sampler
     def collect():
-        return snapshot(args.report, args.registry, args.ledger, args.model_id)
+        return snapshot(args.report, args.registry, args.ledger, args.model_id, cycle_path=args.cycle_journal)
+    store = None
+    if args.state:
+        def resolved(path):
+            return str(Path(path).resolve()) if path else None
+        scope = {k:resolved(getattr(args,k)) for k in ("report","registry","ledger","cycle_journal")}
+        scope["model_id"] = args.model_id
+        destination = resolved(args.state)
+        if destination in scope.values() or Path(destination).is_relative_to(Path(args.registry).resolve()):
+            parser.error("state must be separate from source artifacts and registry")
+        store = Store(args.state,scope)
+    def collect_once():
+        state = collect()
+        state["operations"] = store.record(state) if store else {"checks":checks(state)}
+        return state
     if args.snapshot:
-        print(json.dumps(collect(), indent=2, allow_nan=False))
+        print(json.dumps(collect_once(), indent=2, allow_nan=False))
     else:
         from .command_center_ui import serve
-        serve(collect, args.port)
+        if store:
+            with Sampler(collect,store,args.interval) as sampler:
+                serve(sampler.get,args.port)
+        else:
+            serve(collect_once,args.port)
 
 
 if __name__ == "__main__":
