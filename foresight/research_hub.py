@@ -182,7 +182,9 @@ def fit(prices,train,raw,cutoff,only_world=False):
         state["status"][name]={"status":"trained_shadow","train_rows":len(tr),"train_dates":int(tr.date.nunique()),
                                 "train_label_end":tr.label_end.max().date().isoformat()}
         if name=="deep":state["status"][name].update(architecture=model["architecture"],converged=model["converged"],iterations=model["iterations"])
-        if name=="neural_world":state["status"][name].update({k:model[k] for k in ("architecture","converged","iterations","calibration_dates","calibration_start","calibration_label_end","calibration_mae_scaled")})
+        if name=="neural_world":
+            state["status"][name].update({k:model[k] for k in ("architecture","converged","iterations","calibration_dates","calibration_start","calibration_label_end","calibration_mae_scaled")})
+            if model.get("adaptive") is not None:state["status"][name]["architecture_selection"]=model["adaptive"]["selection"]
     if information.NAME not in raw:
         state["status"][information.NAME]={"status":"unavailable","reason":"missing_information_jsonl"}
     else:

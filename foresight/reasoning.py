@@ -57,7 +57,10 @@ def attach(report):
         if "cognitive_core" in row:row["reasoning"]["active_cognition"]=row["cognitive_core"]
         row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
         if "neural_world_scenarios" in row:
-            row["reasoning"]["world_simulation"]={"source":"neural_world","scope":"joint_empirical_residual_scenarios","scenarios":row["neural_world_scenarios"]}
+            sc=row["neural_world_scenarios"]
+            row["reasoning"]["world_simulation"]={"source":"neural_world","scope":"joint_empirical_residual_scenarios","scenarios":sc}
+            if sc.get("out_of_distribution"):
+                row["reasoning"]["limitations"]=sorted(set(row["reasoning"]["limitations"]+["neural_world_outside_memory_support"]))
         # Bounded research priorities; recommendations only, no external action.
         tasks=[]
         if row["reasoning"]["missing_experts"]:tasks.append({"priority":1,"action":"inspect_missing_expert_inputs","experts":row["reasoning"]["missing_experts"]})

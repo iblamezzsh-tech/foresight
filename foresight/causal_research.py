@@ -62,6 +62,9 @@ def study(panel,origin,horizon):
     # Controls measured strictly before exposure; never use same-day descendants.
     controls=["prior_"+c for c in CONTROLS]
     f[controls]=f.groupby("symbol",sort=False)[list(CONTROLS)].shift(1)
+    # Negative-control outcome predates the exposure. An association can
+    # reveal residual dependence, but its absence never identifies causality.
+    if "ret1" in f:f["placebo_prior_up"]=(f.groupby("symbol",sort=False).ret1.shift(2)>0).astype(float).where(f.groupby("symbol",sort=False).ret1.shift(2).notna())
     f=f.loc[(f.label_end<origin)&(f.label_end>f.date)&f.target.isin([0,1])]
     f=f.replace([np.inf,-np.inf],np.nan).dropna(subset=controls)
     dates=sorted(f.date.unique())[-504:]
@@ -105,6 +108,15 @@ def study(panel,origin,horizon):
         if min(ess.values())<20 or any(v is not None and abs(v)>.5 for v in balance.values()):
             entry["status"]="residual_imbalance_or_low_effective_sample";continue
         pseudo=m1-m0+a*(y-m1)/e-(1-a)*(y-m0)/(1-e)
+        if "placebo_prior_up" in retained and retained.placebo_prior_up.notna().all():
+            z=retained.placebo_prior_up.to_numpy(float)
+            # Stabilized IPW contrast on pre-exposure outcome, date blocks.
+            q=a*z/e-(1-a)*z/(1-e)
+            placebo=pd.Series(q,index=retained.date).groupby(level=0).mean().to_numpy()
+            pi=_interval(placebo,horizon)
+            entry["negative_control"]={"estimate":float(placebo.mean()),"interval97_5":pi,
+                "warning":bool(pi and (pi[0]>0 or pi[1]<0)),
+                "scope":"pre_exposure_association_not_causal_identification"}
         # Quantify sensitivity to assumed additive residual confounding on
         # probability scale; illustrative bias bounds, not identified effects.
         naive=float(y[a==1].mean()-y[a==0].mean())

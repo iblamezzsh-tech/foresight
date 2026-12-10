@@ -238,7 +238,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                           "calibration_rows":len(cal),"calibration_method":calibration_policy,"policy_selection_start":late.date.min().date().isoformat(),"policy_scores":calibration_scores},
                            "holdout_reliability":reliability(test.target,p)},
             "distribution":{"model":dist,"baseline":base_dist,"static_baseline":static_dist,"passed":bool(distribution_ok),
-                            "unified_policy":{"mode":unified["mode"],"recent":unified["recent"],"multiplier":unified["multiplier"]},
+                            "unified_policy":{"mode":unified["mode"],"recent":unified["recent"],"multiplier":unified["multiplier"],"negative_multiplier":unified.get("negative_multiplier",1.),
+                                              "positive_multiplier":unified.get("positive_multiplier",1.),"development_coverage90":unified.get("calibration_coverage90")},
                             "selection":unified_audit,"nominal_coverage":.9},
             "evidence":{"passed":bool(approved),"reason":"historical_evidence_only" if approved else "no_robust_baseline_advantage",
                         "paired_brier":intervals,"familywise_alpha":.05,
@@ -311,6 +312,8 @@ def forecast_panel(bundle,data,research_pred=None):
         raise ValueError("Cannot forecast before model calibration labels mature")
     reference_p,spread,online_weights,matured=forecast_replay(bundle,data,latest)
     p,cognitive_details=cognition.apply(bundle.get("cognitive_core"),latest,reference_p,research_pred or {})
+    world=(research_pred or {}).get("neural_world")
+    world_ood={(s,d):bool(v.get("out_of_distribution")) for s,d,v in zip(world.symbol,world.date,world.scenario)} if world is not None and "scenario" in world else {}
     joint=unified_forecast(bundle["unified"],latest,p,bundle["horizon"])
     q,mean=joint["q"],joint["mean"]
     end=target_session(latest_date,bundle["horizon"]).date().isoformat()
@@ -343,6 +346,7 @@ def forecast_panel(bundle,data,research_pred=None):
         if any(pd.isna(row[c]) for c in ("macro_yield3m","macro_yield2y","macro_yield10y") if c in bundle["features"]): reasons.append("missing_recent_macro_data")
         if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
+        if world_ood.get((row.symbol,row.date),False):reasons.append("neural_world_outside_memory_support")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
         if bundle["online_policy"]=="static" and bundle["stack_weights"]=={"neutral":1.0}: reasons.append("neutral_expert_only")
         bin_index=min(int(p[i]*10),9)
