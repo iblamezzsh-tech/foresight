@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from foresight.data_intelligence import Warehouse,csv_bytes
+from foresight.data_intelligence import Warehouse,csv_bytes,utc
 from foresight.data_records import RecordStore,COLUMNS
 from foresight.data_features import feature_panel,quality_gate,origins
 
@@ -22,7 +22,7 @@ class RecordTests(unittest.TestCase):
         self.w=Warehouse(Path(self.tmp.name)/"w.db")
         self.store=RecordStore(self.w)
     def ingest(self,data,at=T1):
-        with patch("foresight.data_records.utc",side_effect=lambda value=None:pd.Timestamp(at if value is None else value).tz_convert("UTC").isoformat(timespec="microseconds")):
+        with patch("foresight.data_records.utc",side_effect=lambda value=None:utc(at if value is None else value)):
             return self.store.ingest("vendor",data)
     def test_bitemporal_revisions_and_late_arrival(self):
         a=batch(row())
@@ -90,7 +90,7 @@ class RecordTests(unittest.TestCase):
         self.ingest(batch(row()))
         other=row(value=100.1)
         other[-1]="other-source"
-        with patch("foresight.data_records.utc",side_effect=lambda value=None:pd.Timestamp(T1 if value is None else value).tz_convert("UTC").isoformat(timespec="microseconds")):
+        with patch("foresight.data_records.utc",side_effect=lambda value=None:utc(T1 if value is None else value)):
             self.store.ingest("other",batch(other))
             self.store.ingest("copy",batch(row()))
         _,report=compare(self.store,"vendor","other",T1)
