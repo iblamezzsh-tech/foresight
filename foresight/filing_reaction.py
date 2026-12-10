@@ -17,7 +17,7 @@ def align(raw,universe,start,end):
     f=raw.copy()
     f["symbol"]=f.ticker.astype(str).str.upper()
     f=f.loc[f.symbol.isin(universe)&f.form.eq("8-K")&
-            ~f.date_uncertain.astype(str).str.lower().isin(["yes","true","1"])].copy()
+            f.date_uncertain.astype(str).str.strip().str.lower().isin(["no","false","0","0.0"])].copy()
     f=f.dropna(subset=["filing_date","accession"])
     f=f.drop_duplicates("accession")
     f["filed"]=pd.to_datetime(f.filing_date,errors="raise").dt.normalize()

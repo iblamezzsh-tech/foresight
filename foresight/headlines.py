@@ -8,6 +8,8 @@ from __future__ import annotations
 from datetime import datetime,timezone
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -74,8 +76,20 @@ def append_snapshots(root,result):
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     path=root/(result["origin"]+".json")
     if path.exists(): return {"status":"already_recorded","path":str(path)}
-    with path.open("x",encoding="utf-8") as f:
-        json.dump(result,f,indent=2,allow_nan=False)
+    # Write and fsync a complete temporary file, then publish without overwriting.
+    tmp=None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=root,delete=False) as f:
+            tmp=Path(f.name)
+            json.dump(result,f,indent=2,allow_nan=False)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp,path)
+        except FileExistsError:
+            return {"status":"already_recorded","path":str(path)}
+    finally:
+        if tmp is not None:tmp.unlink(missing_ok=True)
     return {"status":"recorded","symbols":len(result["snapshots"]),"missing":result["missing_symbols"]}
 
 def matrix(rows):

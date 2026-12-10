@@ -1,0 +1,311 @@
+"""Point-in-time structured information challenger, independent of legacy models.
+
+No network calls, pretrained model downloads, or automatic promotion.
+Caller-provided identity and source lineage are hypotheses, not verified facts.
+"""
+from __future__ import annotations
+
+import json
+import math
+import re
+import unicodedata
+from collections import defaultdict
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import numpy as np
+import pandas as pd
+import pandas_market_calendars as mcal
+from scipy.sparse import csr_matrix, hstack
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+
+from .stacking import date_weights
+
+VERSION = "information-v2.1"
+NAME = "information_v2"
+MAX_BYTES = 32 * 1024 * 1024
+MAX_RECORDS = 50_000
+LOOKBACK_HOURS = 72
+MIN_DATES = 100
+MIN_ROWS = 200
+
+# Explicit categories, not a learned event classifier.
+EVENTS = {
+    "earnings": r"\b(earnings|eps|revenue|profit|quarterly results)\b",
+    "guidance": r"\b(guidance|outlook|forecast)\b",
+    "rates": r"\b(fed|fomc|central bank|interest rates?|rate cuts?|rate hikes?)\b",
+    "macro": r"\b(inflation|cpi|gdp|payrolls|unemployment|recession)\b",
+    "corporate": r"\b(merger|acquisition|partnership|spin.off)\b",
+    "capital": r"\b(dividend|buyback|repurchase|offering|stock split)\b",
+    "legal": r"\b(lawsuit|investigation|regulatory|recall|antitrust|fda)\b",
+    "supply": r"\b(supply chain|shortage|production halt|export controls?)\b",
+    "geopolitics": r"\b(tariffs?|sanctions?|trade war|geopolitical)\b",
+    "analyst": r"\b(upgrades?|downgrades?|price target|analyst)\b",
+    "credit": r"\b(default|bankruptcy|credit rating|debt refinancing)\b",
+    "insider": r"\b(insider|form 4|13d|13g)\b",
+}
+POS = re.compile(r"\b(beats?|exceeds?|above estimates|raises? guidance|upgrades?|approval)\b")
+NEG = re.compile(r"\b(misses?|below estimates|cuts? guidance|downgrades?|warning|default)\b")
+NEGATION = re.compile(r"\b(no|not|never|neither|without|cannot|fails? to|didn.t|doesn.t|won.t)\b")
+UNCERTAIN = re.compile(r"\b(may|might|could|rumou?r|reportedly|alleged|unconfirmed|denies?)\b")
+METRICS = ("eps", "revenue", "net_income", "operating_margin", "free_cash_flow",
+           "guidance_eps", "guidance_revenue", "cash", "debt", "assets",
+           "liabilities", "equity", "operating_income", "capex", "cpi",
+           "policy_rate", "payrolls", "gdp")
+COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreement",
+           "fact_conflicts", "fact_single_source", "uncertain_share", "positive_share",
+           "negative_share", "negation_share", "fresh_share", "filing_share",
+           "mean_age_hours"] + ["tag_" + k for k in EVENTS] + [
+               x for k in METRICS for x in ("surprise_" + k, "known_" + k)]
+
+def stamp(value):
+    t = pd.Timestamp(value)
+    if pd.isna(t) or t.tzinfo is None:
+        raise ValueError("Explicit timezone-aware timestamp required")
+    return t.tz_convert("UTC")
+
+def field(record, key, limit=256):
+    value = record.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError("Invalid information field: " + key)
+    return value.strip()
+
+def normalized(text):
+    return " ".join(re.findall(r"\w+(?:['’]\w+)?", unicodedata.normalize("NFKC", text).casefold()))
+
+def directional(text):
+    """Conservative clause-level lexical cues; no inference of price direction."""
+    pos = neg = uncertain = negated = 0
+    for clause in re.split(r"[.!?;:]|\b(?:but|however|although)\b", text.casefold()):
+        if not clause.strip():
+            continue
+        # Abstain rather than flip polarity for complex negation/speculation.
+        n = bool(NEGATION.search(clause))
+        u = bool(UNCERTAIN.search(clause))
+        negated += int(n)
+        uncertain += int(u)
+        if not n and not u:
+            pos += int(bool(POS.search(clause)))
+            neg += int(bool(NEG.search(clause)))
+    return bool(pos), bool(neg), bool(uncertain), bool(negated)
+
+def number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("Numeric fact must be a JSON number")
+    v = float(value)
+    if not math.isfinite(v) or abs(v) > 1e18:
+        raise ValueError("Nonfinite/out-of-range fact")
+    return v
+
+def parse(record):
+    if not isinstance(record, dict) or record.get("schema") != 1:
+        raise ValueError("Unsupported information record schema")
+    symbol = field(record, "symbol", 32).upper()
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}", symbol):
+        raise ValueError("Invalid symbol")
+    source = field(record, "source")
+    group = field(record, "source_group")
+    event = field(record, "event_id")
+    ident = field(record, "id")
+    url = field(record, "url", 2048)
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("Expected HTTPS evidence URL")
+    published = stamp(record.get("published_at"))
+    observed = stamp(record.get("observed_at"))
+    if observed < published:
+        raise ValueError("Observation precedes publication")
+    text = field(record, "text", 20_000)
+    kind = record.get("kind")
+    if kind not in ("news", "filing", "earnings", "macro", "release"):
+        raise ValueError("Unsupported information kind")
+    facts = []
+    raw_facts = record.get("facts", [])
+    if not isinstance(raw_facts, list) or len(raw_facts) > 64:
+        raise ValueError("Invalid facts")
+    keys = set()
+    for fact in raw_facts:
+        if not isinstance(fact, dict):
+            raise ValueError("Invalid fact object")
+        metric = fact.get("metric")
+        if metric not in METRICS:
+            raise ValueError("Unsupported financial metric")
+        period, unit = field(fact, "period"), field(fact, "unit", 32)
+        key = (metric, period, unit)
+        if key in keys:
+            raise ValueError("Duplicate fact within record")
+        keys.add(key)
+        actual = number(fact.get("actual"))
+        estimate = None
+        estimate_at = None
+        if fact.get("estimate") is not None:
+            estimate = number(fact["estimate"])
+            estimate_at = stamp(fact.get("estimate_observed_at"))
+            if estimate_at >= published:
+                raise ValueError("Estimate must precede release")
+        facts.append((key, actual, estimate, estimate_at))
+    return dict(symbol=symbol, source=source, source_group=group, event_id=event,
+                id=ident, url=url, published=published, observed=observed,
+                text=text, kind=kind, facts=tuple(sorted(facts)))
+
+def load_bytes(raw):
+    if len(raw) > MAX_BYTES:
+        raise ValueError("Information input exceeds size limit")
+    out = []
+    seen = {}
+    for line_no, line in enumerate(raw.decode("utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        if len(out) >= MAX_RECORDS:
+            raise ValueError("Information input exceeds record limit")
+        try:
+            row = parse(json.loads(line))
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(f"Invalid information record at line {line_no}") from exc
+        key = (row["symbol"], row["source"], row["id"])
+        if key in seen:
+            if seen[key] != row:
+                raise ValueError("Conflicting immutable document identity")
+            continue
+        seen[key] = row
+        out.append(row)
+    return out
+
+def evidence_summary(rows, cutoff):
+    """Only accepts observed records at/before cutoff; suppress conflicting facts."""
+    cutoff = stamp(cutoff)
+    earliest = cutoff - pd.Timedelta(hours=LOOKBACK_HOURS)
+    active = [r for r in rows if earliest < r["observed"] <= cutoff
+              and r["published"] <= cutoff]
+    if not active:
+        return None
+    active.sort(key=lambda r: (r["observed"], r["source"], r["id"]))
+    events = defaultdict(list)
+    for r in active:
+        events[r["event_id"]].append(r)
+    tags = defaultdict(int)
+    polarity = np.zeros(4)
+    independent_agreement = conflicts = single = 0
+    texts = []
+    numeric = defaultdict(list)
+    groups = set()
+    for event, docs in sorted(events.items()):
+        groups.update(r["source_group"] for r in docs)
+        # One text copy per normalized document; event grouping prevents raw
+        # syndicated article count from multiplying directional cues.
+        unique = {}
+        facts = defaultdict(list)
+        for r in docs:
+            unique.setdefault(normalized(r["text"]), r["text"])
+            for key, actual, estimate, estimate_at in r["facts"]:
+                facts[key].append((r["source_group"], actual, estimate))
+        distinct = list(unique.values())
+        texts.extend(distinct)
+        combined = " ".join(distinct)
+        for name, pattern in EVENTS.items():
+            tags[name] += int(bool(re.search(pattern, combined, flags=re.I)))
+        # Contradictory directional language in a single event remains mixed.
+        polarity += np.any(np.array([directional(t) for t in distinct]), axis=0)
+        for (metric, period, unit), values in facts.items():
+            actuals = {a for _, a, _ in values}
+            estimates = {e for _, _, e in values if e is not None}
+            if len(actuals) != 1 or len(estimates) > 1:
+                conflicts += 1
+                continue
+            lineages = {g for g, _, _ in values}
+            if len(lineages) >= 2:
+                independent_agreement += 1
+            else:
+                single += 1
+            if estimates:
+                actual, estimate = next(iter(actuals)), next(iter(estimates))
+                # Symmetric scale, stable near zero; dimensionless and bounded.
+                surprise = (actual - estimate) / max(abs(actual), abs(estimate), 1e-12)
+                numeric[metric].append(surprise)
+    n = len(events)
+    ages = [(cutoff - r["published"]).total_seconds() / 3600 for r in active]
+    f = dict(event_count=n, document_count=len(active), source_groups=len(groups),
+             independent_agreement=independent_agreement, fact_conflicts=conflicts,
+             fact_single_source=single, uncertain_share=polarity[2]/n,
+             positive_share=polarity[0]/n, negative_share=polarity[1]/n,
+             negation_share=polarity[3]/n,
+             fresh_share=sum(a <= 24 for a in ages)/len(ages),
+             filing_share=sum(r["kind"] == "filing" for r in active)/len(active),
+             mean_age_hours=float(np.mean(ages)))
+    f.update({"tag_"+k: tags[k]/n for k in EVENTS})
+    for k in METRICS:
+        f["known_"+k] = int(bool(numeric[k]))
+        f["surprise_"+k] = float(np.mean(numeric[k])) if numeric[k] else 0.
+    return {**f, "text": "\n".join(texts), "evidence_count": len(active)}
+
+def panel(records, keys):
+    """Join on symbol and exchange close, never a future observed snapshot."""
+    cols = ["symbol", "date", "text", "evidence_count"] + COLUMNS
+    if keys.empty or not records:
+        return pd.DataFrame(columns=cols)
+    days = pd.to_datetime(keys.date)
+    schedule = mcal.get_calendar("NASDAQ").schedule(start_date=days.min(), end_date=days.max())
+    closes = dict(zip(schedule.index, schedule.market_close))
+    by_symbol = defaultdict(list)
+    for r in records:
+        by_symbol[r["symbol"]].append(r)
+    indexed = {}
+    for symbol, group in by_symbol.items():
+        group.sort(key=lambda r: r["observed"])
+        indexed[symbol] = ([r["observed"].value for r in group], group)
+    from bisect import bisect_right
+    result = []
+    for symbol, day in keys[["symbol", "date"]].itertuples(index=False, name=None):
+        if day not in closes or symbol not in indexed:
+            continue
+        cutoff = closes[day]
+        times, group = indexed[symbol]
+        lo = bisect_right(times, (cutoff-pd.Timedelta(hours=LOOKBACK_HOURS)).value)
+        hi = bisect_right(times, cutoff.value)
+        f = evidence_summary(group[lo:hi], cutoff)
+        if f is not None:
+            result.append({"symbol": symbol, "date": day, **f})
+    return pd.DataFrame(result, columns=cols)
+
+def fit(frame):
+    """Train on caller's purged keys. Vocabulary and scaler are fitted here only."""
+    if len(frame) < MIN_ROWS or frame.date.nunique() < MIN_DATES or frame.target.nunique() != 2:
+        return None
+    word = TfidfVectorizer(ngram_range=(1, 2), max_features=8192,
+                           sublinear_tf=True, token_pattern=r"(?u)\b\w+\b")
+    char = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5),
+                           max_features=8192, sublinear_tf=True)
+    scaler = StandardScaler()
+    texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
+    x = hstack([csr_matrix(scaler.fit_transform(frame[COLUMNS])),
+                word.fit_transform(texts), char.fit_transform(texts)], format="csr")
+    model = LogisticRegression(C=.03, max_iter=1000, random_state=42)
+    model.fit(x, frame.target.astype(int), sample_weight=date_weights(frame)*len(frame))
+    return {"version": VERSION, "word": word, "char": char, "scaler": scaler, "model": model}
+
+def predict(state, frame):
+    if state["version"] != VERSION:
+        raise ValueError("Unsupported information model version")
+    texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
+    x = hstack([csr_matrix(state["scaler"].transform(frame[COLUMNS])),
+                state["word"].transform(texts), state["char"].transform(texts)], format="csr")
+    return state["model"].predict_proba(x)[:, 1]
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("--symbol", required=True)
+    parser.add_argument("--cutoff", required=True)
+    args = parser.parse_args()
+    rows = load_bytes(args.input.read_bytes())
+    result = evidence_summary([r for r in rows if r["symbol"] == args.symbol.upper()], args.cutoff)
+    if result:
+        result.pop("text")
+    print(json.dumps({"version": VERSION, "status": "research_only",
+                      "summary": result}, indent=2, allow_nan=False))
+
+if __name__ == "__main__":
+    main()

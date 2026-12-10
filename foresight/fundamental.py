@@ -91,7 +91,13 @@ def fundamental_features(frame,events):
         ev["available_on"]=pd.to_datetime(ev.available_on)
         # Snapshot join, not forward fill each separate ratio: missing metrics
         # in a new filing must not inherit values from an earlier filing.
-        snap=ev.pivot_table(index="available_on",columns="kind",values="value",aggfunc="last").reset_index()
+        # Keep one accession/period per day; ambiguous release days reset all ratios.
+        ev["snapshot_id"]=ev.event_id.astype(str)
+        counts=ev.groupby("available_on").snapshot_id.nunique()
+        conflicts=counts[counts>1].index
+        clean=ev.loc[~ev.available_on.isin(conflicts)]
+        snap=clean.pivot_table(index="available_on",columns="kind",values="value",aggfunc="last")
+        snap=snap.reindex(counts.index).reset_index()
         aligned=pd.merge_asof(g[["date"]],snap,left_on="date",right_on="available_on",
                               direction="backward",tolerance=pd.Timedelta(days=150))
         for col in FUND_KINDS:

@@ -74,8 +74,9 @@ def record(path,report,bundle):
                     entries.append((bundle["model_id"]+":expert:"+name,p,"expert","expert"))
                 if f.get("research_experts"):
                     from .research_hub import NAMES
+                    from .information_v2 import NAME as INFORMATION_NAME
                     for name,entry in f["research_experts"].items():
-                        if name not in NAMES or entry["weight"]!=0:
+                        if name not in (*NAMES, INFORMATION_NAME) or entry["weight"]!=0:
                             raise ValueError("Invalid shadow research expert")
                         if entry["status"]=="unavailable" and entry["p_up"] is None:
                             continue
