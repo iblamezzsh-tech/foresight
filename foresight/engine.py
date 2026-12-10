@@ -107,7 +107,7 @@ def gate(test,p,base,horizon,calibrated):
                     for n in base))
     return passed,score,scores,intervals
 
-def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None):
+def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None,observed_before=None):
     if not isinstance(horizon,int) or not 1<=horizon<=30:
         raise ValueError("Horizon must be an integer from 1 to 30 sessions")
     prices,events=normalize(prices,events,as_of)
@@ -182,7 +182,10 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     bundle["distribution_evidence"]=bool(distribution_ok)
     bundle["prices_sha256"]=fingerprint(prices)
     bundle["events_sha256"]=fingerprint(events) if events is not None else None
+    from .identity import implementation
+    bundle["implementation_sha256"]=implementation()
     bundle["model_id"]=hashlib.sha256(json.dumps({
+        "implementation_sha256":bundle["implementation_sha256"],
         "version":VERSION,"horizon":horizon,"prices":bundle["prices_sha256"],
         "events":bundle["events_sha256"],"recipes":recipes,"features":cols,
         "world_state_contract":bundle["world_state_contract"]["sha256"],
@@ -260,9 +263,12 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             report["evidence"]["reason"]="reused_holdout"
             bundle["historical_evidence"]=False
     report.update(forecast_panel(bundle,data))
+    from .clock import observation_cutoff
+    cut=observation_cutoff(report["forecast_as_of"],observed_before)
+    report["observation_cutoff"]=cut.isoformat()
     if "research_shadow" in bundle:
         keys=data.loc[data.date==data.date.max(),["symbol","date"]]
-        research.attach(report,shadow,research.predict(shadow,prices,keys,raw,pd.Timestamp.now(tz="UTC")))
+        research.attach(report,shadow,research.predict(shadow,prices,keys,raw,cut))
     from .reasoning import attach as attach_reasoning
     return attach_reasoning(report)
 
@@ -334,7 +340,7 @@ def forecast_panel(bundle,data):
             **({"world_state":world_report} if world_report is not None else {}),
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
-def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
+def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observed_before=None):
     with threadpool_limits(limits=1):
         prices,events=normalize(prices,events,as_of)
         targets,context=split_context(prices)
@@ -350,13 +356,16 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
             raise ValueError("Feature schema differs from registered model")
         report={"version":bundle["version"],"model_id":bundle["model_id"],
                 "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data)}
+        from .clock import observation_cutoff
+        cut=observation_cutoff(report["forecast_as_of"],observed_before)
+        report["observation_cutoff"]=cut.isoformat()
         from . import research_hub as research
         report["research"]=research.catalog("no_registered_shadow_models")
         if "research_shadow" in bundle:
             raw,hashes=research.inputs(research_dir)
             shadow=bundle["research_shadow"]
             keys=data.loc[data.date==data.date.max(),["symbol","date"]]
-            pred=research.predict(shadow,prices,keys,raw,pd.Timestamp.now(tz="UTC"))
+            pred=research.predict(shadow,prices,keys,raw,cut)
             report["research"]={"schema":research.SCHEMA,"mode":"shadow_only","experts":shadow["status"],"input_hashes":hashes}
             research.attach(report,shadow,pred)
         from .reasoning import attach as attach_reasoning

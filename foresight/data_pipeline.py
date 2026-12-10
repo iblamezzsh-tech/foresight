@@ -90,7 +90,7 @@ def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hou
         raise ValueError("Not all market symbols have the latest completed session")
     events=read_events([input_data(name,"events") for name in event_datasets])
     events=events.loc[events.available_on<=day] if not events.empty else events
-    report=predict_saved(load(registry,model_id),prices,events,day.date().isoformat(),research_dir)
+    report=predict_saved(load(registry,model_id),prices,events,day.date().isoformat(),research_dir,observed_before=cutoff)
     report["data_intelligence"]={"cutoff":utc(cutoff),"inputs":manifests,
         "evidence":"observed_snapshots_only; historical row-wise PIT not certified"}
     # Existing model semantics remain intact, but the wrapper must not imply
@@ -99,4 +99,5 @@ def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hou
         row["status"]="abstain"
         if "data_source_certification_not_established" not in row["abstention_reasons"]:
             row["abstention_reasons"].append("data_source_certification_not_established")
-    return report
+    from .reasoning import attach
+    return attach(report)

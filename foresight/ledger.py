@@ -81,10 +81,9 @@ def record(path,report,bundle):
                     if name not in EXPERTS: raise ValueError("Unknown expert")
                     entries.append((bundle["model_id"]+":expert:"+name,p,"expert","expert"))
                 if f.get("research_experts"):
-                    from .research_hub import NAMES
-                    from .information_v2 import NAME as INFORMATION_NAME
+                    from .expert_catalog import NAMES
                     for name,entry in f["research_experts"].items():
-                        if name not in (*NAMES,INFORMATION_NAME) or entry["weight"]!=0:
+                        if name not in NAMES or entry["weight"]!=0:
                             raise ValueError("Invalid shadow research expert")
                         if entry["status"]=="unavailable" and entry["p_up"] is None:
                             continue
@@ -95,7 +94,8 @@ def record(path,report,bundle):
                     b=f["bandit_shadow"]
                     from .bandit import POLICY
                     action=b["action"]
-                    source=(f.get("research_experts",{}).get("deep",{}).get("p_up") if action=="deep" else f.get("expert_probabilities",{}).get(action))
+                    from .expert_catalog import arm_value
+                    source=arm_value(f,action)
                     if b["policy"]!=POLICY or b["weight"]!=0 or source is None or b["p_up"]!=source:
                         raise ValueError("Invalid bandit shadow")
                     policy=report.get("bandit",{})

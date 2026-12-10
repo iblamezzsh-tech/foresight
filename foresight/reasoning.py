@@ -9,13 +9,11 @@ def analyze(row):
     p=float(row["p_up"])
     if not math.isfinite(p) or not 0<=p<=1:raise ValueError("Invalid primary probability")
     facts=[{"domain":"market","source":"primary","value":p}]
-    domains={"factor":"cross_asset","event":"events","earnings":"financial",
-             "filing":"financial","transfer":"market","headline":"news","deep":"deep_learning"}
+    from .expert_catalog import DOMAINS as domains, shadow_value
     missing=[]; values=[]
     for name,domain in domains.items():
-        entry=row.get("research_experts",{}).get(name,{})
-        value=entry.get("p_up")
-        if entry.get("status")!="shadow_prediction" or value is None:
+        value=shadow_value(row,name)
+        if value is None:
             missing.append(name);continue
         value=float(value)
         if not math.isfinite(value) or not 0<=value<=1:raise ValueError("Invalid shadow probability")

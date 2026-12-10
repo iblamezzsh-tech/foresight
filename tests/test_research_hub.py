@@ -71,11 +71,11 @@ class ResearchHubTests(unittest.TestCase):
         # Synthetic fixture only; clock validity is separately covered in test_headlines.
         with patch("foresight.headlines.origin_window_open",return_value=True),patch("foresight.research_hub.origin_window_open",return_value=True):
             state=hub.fit(data,train,raw,cutoff)
-            self.assertEqual(set(state["models"]),set(hub.NAMES))
+            self.assertEqual(set(state["models"]),set(hub.CORE_RESEARCH))
             test=f[(f.date>=cutoff)&f.target.notna()]
             sample=test.groupby("symbol").head(12)
             result=hub.predict(state,data,sample,raw)
-            self.assertEqual(set(result),set(hub.NAMES))
+            self.assertEqual(set(result),set(hub.CORE_RESEARCH))
             self.assertTrue(all(len(v)>0 for v in result.values()))
             score=hub.evaluate_matched(state,result,sample,np.full(len(sample),.5))
             self.assertTrue(all(v["weight"]==0 for v in score["experts"].values()))

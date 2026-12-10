@@ -20,7 +20,7 @@ from .sessions import origin_window_open, target_session
 from .stacking import date_weights
 
 SCHEMA=2
-NAMES=("factor","event","earnings","filing","transfer","headline","deep")
+from .expert_catalog import NAMES, CORE_RESEARCH
 INPUTS={"event":"news.csv","earnings":"earnings.csv","filing":"filings.csv"}
 MIN_DATES=50
 
@@ -135,7 +135,7 @@ def fit(prices,train,raw,cutoff):
         raise ValueError("Research training keys must mature strictly before cutoff")
     frames,reasons,cols=panels(prices,raw)
     state={"schema":SCHEMA,"models":{},"status":{}}
-    for name in NAMES:
+    for name in CORE_RESEARCH:
         if name=="headline":
             if "headline" not in raw or "outcomes" not in raw:
                 state["status"][name]={"status":"unavailable","reason":"missing_observed_headlines_or_outcomes"};continue
@@ -163,7 +163,9 @@ def fit(prices,train,raw,cutoff):
         state["status"][name]={"status":"trained_shadow","train_rows":len(tr),"train_dates":int(tr.date.nunique()),
                                 "train_label_end":tr.label_end.max().date().isoformat()}
         if name=="deep":state["status"][name].update(architecture=model["architecture"],converged=model["converged"],iterations=model["iterations"])
-    if information.NAME in raw:
+    if information.NAME not in raw:
+        state["status"][information.NAME]={"status":"unavailable","reason":"missing_information_jsonl"}
+    else:
         frame=information.panel(raw[information.NAME],train)
         tr=frame.merge(train[["symbol","date","target","label_end"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
         tr=tr.dropna(subset=["target"])

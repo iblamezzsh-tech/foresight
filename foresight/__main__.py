@@ -84,6 +84,7 @@ def main():
     f.add_argument("--prices", required=True)
     f.add_argument("--events", nargs="*", default=[])
     f.add_argument("--as-of")
+    f.add_argument("--observed-before",help="Timezone-aware forecast information cutoff")
     f.add_argument("--ledger")
     f.add_argument("--research-dir",help="Optional current shadow expert inputs")
     e = subs.add_parser("settle")
@@ -169,7 +170,7 @@ def main():
             print(json.dumps(rollback(args.registry, args.horizon), indent=2))
         elif args.command == "forecast":
             bundle = load(args.registry, args.model_id)
-            report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of, args.research_dir)
+            report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of, args.research_dir, observed_before=args.observed_before)
             report["created_at"] = datetime.now(timezone.utc).isoformat()
             if args.ledger:
                 report["ledger"] = record(args.ledger, report, bundle)

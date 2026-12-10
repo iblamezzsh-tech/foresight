@@ -63,7 +63,9 @@ class AdvancedTests(unittest.TestCase):
     @patch("foresight.bandit.from_ledger")
     def test_deep_is_bandit_arm(self,fn):
         from foresight.bandit import attach,POLICY
-        fn.return_value={"policy":POLICY,"action":"deep","cohorts":40}
+        fn.side_effect=[{"policy":POLICY,"action":"neutral","cohorts":40},
+                        {"policy":POLICY,"action":"deep","cohorts":40},
+                        {"policy":POLICY,"action":"deep","cohorts":40}]
         report={"forecast_as_of":"2024-07-02","forecasts":[{"symbol":"X","p_up":.51,
                  "expert_probabilities":{"neutral":.5},"research_experts":{"deep":{"status":"shadow_prediction","p_up":.7}}}]}
         bundle={"horizon":3,"data_universe":["X"],"model_id":"m","research_shadow":{"models":{"deep":{}}}}

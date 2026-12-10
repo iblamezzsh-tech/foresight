@@ -10,7 +10,9 @@ import pandas as pd
 from .ledger import connect
 from .sessions import origin_window_open
 
-POLICY="bandit_v2"
+from .expert_catalog import NAMES, arm_value, shadow_value
+
+POLICY="bandit_v3"
 MIN_COHORTS=30
 HALF_LIFE=60.
 PRIOR_STRENGTH=10.
@@ -71,7 +73,7 @@ def from_ledger(path,model_id,arms,symbols,origin,now):
     selected=[]
     for r in rows:
         if r[0].startswith(prefix):name=r[0][len(prefix):]
-        elif r[0]==model_id+":research:deep":name="deep"
+        elif r[0].startswith(model_id+":research:"):name=r[0][len(model_id+":research:"):]
         else:continue
         selected.append(dict(zip(keys,(name,*r[1:]))))
     return select(selected,arms,symbols,origin,now)
@@ -85,17 +87,29 @@ def attach(path,report,bundle,now):
     arms=set(forecasts[0]["expert_probabilities"])
     if any(set(f["expert_probabilities"])!=arms for f in forecasts):
         raise ValueError("Inconsistent expert set")
-    deep="deep" in bundle.get("research_shadow",{}).get("models",{})
-    if deep:
-        if not all(f.get("research_experts",{}).get("deep",{}).get("status")=="shadow_prediction" for f in forecasts):
-            report["bandit"]={"policy":POLICY,"status":"unavailable","reason":"incomplete_deep_cohort"}
-            return report
-        arms.add("deep")
-    policy=from_ledger(path,bundle["model_id"],arms,symbols,report["forecast_as_of"],now)
-    action=policy["action"]
+    # Only currently complete arms enter this decision. Each candidate is
+    # scored on historical cohorts matched with neutral and the full universe.
+    # Sparse event arms must not starve the always-available core arms.
+    eligible={name for name in NAMES if all(shadow_value(f,name) is not None for f in forecasts)}
+    core=sorted(arms)
+    policy=from_ledger(path,bundle["model_id"],core,symbols,report["forecast_as_of"],now)
+    comparisons={}
+    for name in sorted(eligible):
+        candidate=from_ledger(path,bundle["model_id"],["neutral",name],symbols,report["forecast_as_of"],now)
+        comparisons[name]=candidate
+    # For comparable coverage, only select a shadow arm if it wins on the
+    # same historical cohorts as the core winner, not a different event subset.
+    core_action=policy["action"]
+    for name in sorted(eligible):
+        if name==core_action:continue
+        matched=from_ledger(path,bundle["model_id"],sorted({"neutral",core_action,name}),
+                            symbols,report["forecast_as_of"],now)
+        if matched["action"]==name and matched["cohorts"]>=MIN_COHORTS:
+            core_action=name
+    policy=dict(policy,action=core_action,shadow_comparisons=comparisons,
+                available_shadow_arms=sorted(eligible),selection_scope="matched_research_only")
     for f in forecasts:
-        value=f["research_experts"]["deep"]["p_up"] if action=="deep" else f["expert_probabilities"][action]
-        f["bandit_shadow"]={"policy":POLICY,"action":action,
-            "p_up":float(value),"weight":0.}
+        f["bandit_shadow"]={"policy":POLICY,"action":core_action,
+            "p_up":float(arm_value(f,core_action)),"weight":0.}
     report["bandit"]=policy
     return report
