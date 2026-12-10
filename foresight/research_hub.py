@@ -1,7 +1,7 @@
 """Shared, frozen shadow experts for the main three-session engine.
 
-All candidate probabilities are diagnostic. No candidate modifies the main
-probability, distribution, historical gate, or approved forecast status.
+Candidate outputs are recorded separately. The frozen cognitive policy may
+assign validated contributions; raw shadow weights are not effective weights.
 """
 from pathlib import Path
 import hashlib
@@ -20,7 +20,7 @@ from .evaluation import date_scores
 from .sessions import origin_window_open, target_session
 from .stacking import date_weights
 
-SCHEMA=3
+SCHEMA=4
 from .expert_catalog import NAMES, CORE_RESEARCH
 INPUTS={"event":"news.csv","earnings":"earnings.csv","filing":"filings.csv"}
 MIN_DATES=50
@@ -41,6 +41,12 @@ def inputs(root):
             hashes[filename]=hashlib.sha256(raw).hexdigest()
             import io
             out[name]=pd.read_csv(io.BytesIO(raw),low_memory=False)
+    clock=root/"information-clock.json"
+    if clock.is_file():
+        raw=clock.read_bytes(); hashes[clock.name]=hashlib.sha256(raw).hexdigest()
+        spec=json.loads(raw); delay=spec["delay_minutes"]
+        if set(spec)!={"delay_minutes"} or type(delay) is not int or not 0<=delay<=180:raise ValueError("Invalid information clock")
+        out["information_delay"]=delay
     evidence=root/"information.jsonl"
     if evidence.is_file():
         if evidence.stat().st_size > information.MAX_BYTES:
@@ -137,7 +143,7 @@ def fit(prices,train,raw,cutoff,only_world=False):
     if train.empty or not (train.date.lt(cutoff)&train.label_end.lt(cutoff)).all():
         raise ValueError("Research training keys must mature strictly before cutoff")
     frames,reasons,cols=panels(prices,raw,only_world=only_world)
-    state={"schema":SCHEMA,"models":{},"status":{},"only_world":only_world}
+    state={"schema":SCHEMA,"models":{},"status":{},"only_world":only_world,"information_delay":raw.get("information_delay",0)}
     for name in CORE_RESEARCH:
         if only_world and name!="neural_world":
             state["status"][name]={"status":"unavailable","reason":"optional_research_not_requested"};continue
@@ -188,7 +194,7 @@ def fit(prices,train,raw,cutoff,only_world=False):
     if information.NAME not in raw:
         state["status"][information.NAME]={"status":"unavailable","reason":"missing_information_jsonl"}
     else:
-        frame=information.panel(raw[information.NAME],train)
+        frame=information.panel(raw[information.NAME],train,state["information_delay"])
         tr=frame.merge(train[["symbol","date","target","label_end"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
         tr=tr.dropna(subset=["target"])
         model=information.fit(tr)
@@ -239,7 +245,7 @@ def observed_archives(raw,cutoff):
     return out
 
 def predict(state,prices,keys,raw,observed_before=None):
-    if state["schema"] not in (1,2,SCHEMA):raise ValueError("Unsupported research schema")
+    if state["schema"] not in (1,2,3,SCHEMA):raise ValueError("Unsupported research schema")
     if not state["models"]:return {}
     if observed_before is not None:
         raw=observed_archives(raw,observed_before)
@@ -250,7 +256,7 @@ def predict(state,prices,keys,raw,observed_before=None):
             records=raw.get(name,[])
             if observed_before is not None:
                 records=[r for r in records if r["observed"]<=observed_before]
-            f=information.panel(records,keys)
+            f=information.panel(records,keys,state.get("information_delay",0),observed_before)
             if not f.empty:
                 p=information.predict(model,f)
                 if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid information probability")

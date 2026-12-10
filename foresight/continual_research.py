@@ -127,8 +127,8 @@ def autonomous_audit(prices,path,model_id,origin,cutoff,output_dir,force=False):
     days=sorted(pd.to_datetime(prices.date.unique()))
     if len(days)<650:return {**health,"status":"insufficient_research_history"}
     boundary=pd.Timestamp(days[-252]).date().isoformat()
-    result=run(prices,boundary,max_blocks=4)
     dest=Path(output_dir)/model_id/(origin+".json")
     if dest.exists():return {**health,"status":"already_researched","artifact":str(dest)}
+    result=run(prices,boundary,max_blocks=4)
     atomic_write(dest,json.dumps({"ledger":health,"research":result},indent=2,allow_nan=False).encode())
     return {**health,"status":"research_completed","artifact":str(dest),"metrics":result["metrics"]}

@@ -84,7 +84,25 @@ def record(path,report,bundle):
     fusion_inserted=0
     try:
         with db:
+            for policy,details in (("lifecycle_research_v1",report.get("lifecycle_request")),
+                                   ("learning_lifecycle_v1",report.get("learning_lifecycle"))):
+                if details is None:continue
+                if pd.Timestamp(details.get("cutoff",details.get("feedback_cutoff")))!=pd.Timestamp(report["observation_cutoff"]):
+                    raise ValueError("Lifecycle cutoff mismatch")
+                key=(bundle["model_id"],latest,policy)
+                payload=json.dumps(details,sort_keys=True,allow_nan=False)
+                prior=db.execute("SELECT details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",key).fetchone()
+                if prior is not None and prior[0]!=payload:raise ValueError("Attempted lifecycle revision")
+                if prior is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,"recorded",payload))
             for f in report["forecasts"]:
+                if "expert_contributions" in f:
+                    from .lifecycle import contributions
+                    if f["expert_contributions"]!=contributions(f):raise ValueError("Invalid contribution report")
+                    k=(bundle["model_id"],latest,"contribution_v1:"+f["symbol"])
+                    payload=json.dumps(f["expert_contributions"],sort_keys=True,allow_nan=False)
+                    prior=db.execute("SELECT details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",k).fetchone()
+                    if prior is not None and prior[0]!=payload:raise ValueError("Attempted contribution revision")
+                    if prior is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*k,"recorded",payload))
                 target=target_session(f["as_of"],bundle["horizon"]).date().isoformat()
                 if target!=f["target_session"] or f["as_of"]!=latest:
                     raise ValueError("Invalid forecast horizon or origin")
