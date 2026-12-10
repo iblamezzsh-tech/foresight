@@ -29,6 +29,12 @@ def register(root,bundle,report):
             previous.append(m)
     fresh=not any(m["holdout_start"]<=bundle["holdout_end"] and
                   bundle["holdout_start"]<=m["holdout_end"] for m in previous)
+    shared=os.environ.get("FORESIGHT_EXPERIMENT_DB")
+    if shared and not bundle.get("synthetic",False):
+        from .experiment_history import reserve
+        fresh=reserve(shared,bundle) and fresh
+    elif bundle.get("implementation_sha256") and not bundle.get("synthetic",False):
+        fresh=False
     if not fresh:
         bundle["historical_evidence"]=False
         report.setdefault('evidence',{}).update(passed=False,reason='reused_holdout')
@@ -40,6 +46,8 @@ def register(root,bundle,report):
         manifest={"model_id":model_id,"version":bundle["version"],"horizon":bundle["horizon"],
                   "holdout_start":bundle["holdout_start"],"holdout_end":bundle["holdout_end"],
                   "fresh_holdout":fresh,"artifact_sha256":digest(artifact),
+                  "implementation_sha256":bundle.get("implementation_sha256"),
+                  "experiment_history":"shared" if shared else "local_only",
                   "historical_evidence":bundle["historical_evidence"],
                   "distribution_evidence":bundle["distribution_evidence"]}
         write_once(temp/"manifest.json",manifest)

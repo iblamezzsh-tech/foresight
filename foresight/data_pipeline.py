@@ -92,7 +92,8 @@ def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hou
     events=events.loc[events.available_on<=day] if not events.empty else events
     if pit_config is not None:
         pit_config={**pit_config,"warehouse":str(w.path)}
-    report=predict_saved(load(registry,model_id),prices,events,day.date().isoformat(),research_dir,observed_before=cutoff,pit_config=pit_config)
+    bundle=load(registry,model_id)
+    report=predict_saved(bundle,prices,events,day.date().isoformat(),research_dir,observed_before=cutoff,pit_config=pit_config)
     report["data_intelligence"]={"cutoff":utc(cutoff),"inputs":manifests,
         "evidence":"observed_snapshots_only; historical row-wise PIT not certified"}
     # Existing model semantics remain intact, but the wrapper must not imply
@@ -101,5 +102,10 @@ def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hou
         row["status"]="abstain"
         if "data_source_certification_not_established" not in row["abstention_reasons"]:
             row["abstention_reasons"].append("data_source_certification_not_established")
-    from .reasoning import attach
-    return attach(report)
+    if bundle.get("pit_contract",{}).get("price_policy")=="raw_total_return":
+        from .data_records import RecordStore
+        from .settlement_evidence import capture
+        for row in report["forecasts"]:
+            row["settlement_reference"]=capture(RecordStore(w),bundle["pit_contract"],row["symbol"],row["as_of"],cutoff)
+    from .review_state import apply
+    return apply(report,bundle,registry)

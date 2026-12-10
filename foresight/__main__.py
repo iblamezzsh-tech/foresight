@@ -93,6 +93,7 @@ def main():
     e = subs.add_parser("settle")
     e.add_argument("--prices", required=True)
     e.add_argument("--ledger", required=True)
+    e.add_argument("--warehouse")
     c = subs.add_parser("compare")
     c.add_argument("--ledger", required=True)
     c.add_argument("--champion", required=True)
@@ -163,7 +164,12 @@ def main():
         elif args.command == "monitor":
             print(json.dumps(monitor(args.ledger,args.model_id,args.window),indent=2,allow_nan=False))
         elif args.command == "settle":
-            print(json.dumps(settle(args.ledger, read_prices(args.prices)), indent=2))
+            store=None
+            if args.warehouse:
+                from .data_records import RecordStore
+                from .data_intelligence import Warehouse
+                store=RecordStore(Warehouse(args.warehouse))
+            print(json.dumps(settle(args.ledger, read_prices(args.prices),store=store), indent=2))
         elif args.command in ("compare", "promote"):
             result = (compare(args.ledger, args.champion, args.challenger, args.start, args.end)
                       if args.command == "compare" else
@@ -174,6 +180,16 @@ def main():
         elif args.command == "forecast":
             bundle = load(args.registry, args.model_id)
             report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of, args.research_dir, observed_before=args.observed_before,pit_config=json.loads(Path(args.pit_config).read_text()) if args.pit_config else None)
+            from .review_state import apply
+            report=apply(report,bundle,args.registry)
+            if args.pit_config and bundle.get("pit_contract",{}).get("price_policy")=="raw_total_return":
+                from .settlement_evidence import capture
+                from .data_records import RecordStore
+                from .data_intelligence import Warehouse
+                config=json.loads(Path(args.pit_config).read_text())
+                for row in report["forecasts"]:
+                    row["settlement_reference"]=capture(RecordStore(Warehouse(config["warehouse"])),bundle["pit_contract"],
+                        row["symbol"],row["as_of"],report["observation_cutoff"])
             report["created_at"] = datetime.now(timezone.utc).isoformat()
             if args.ledger:
                 report["ledger"] = record(args.ledger, report, bundle)

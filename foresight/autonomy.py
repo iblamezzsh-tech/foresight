@@ -80,7 +80,8 @@ def cycle(config):
     expected=result["data_intelligence"]["inputs"][0]["snapshot"]
     if info["id"]!=expected:raise ValueError("Price snapshot changed")
     prices=read_prices(io.BytesIO(raw))
-    settlement=settle(ledger,prices)
+    from .data_records import RecordStore
+    settlement=settle(ledger,prices,store=RecordStore(w),cutoff=cutoff)
     attach_bandit(ledger,result,bundle,pd.Timestamp.now(tz="UTC"))
     attach_reasoning(result)
     # Primary, ordinary experts, research candidates and bandit are persisted

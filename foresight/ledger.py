@@ -33,6 +33,17 @@ CREATE TABLE IF NOT EXISTS policy_decisions(
  action TEXT NOT NULL, details TEXT NOT NULL,
  PRIMARY KEY(model_id,origin,policy)
 );
+CREATE TABLE IF NOT EXISTS settlement_references(
+ model_id TEXT NOT NULL, symbol TEXT NOT NULL, origin TEXT NOT NULL, horizon INTEGER NOT NULL,
+ details TEXT NOT NULL, PRIMARY KEY(model_id,symbol,origin,horizon),
+ FOREIGN KEY(model_id,symbol,origin,horizon) REFERENCES forecasts(model_id,symbol,origin,horizon));
+CREATE TABLE IF NOT EXISTS settlement_audit(
+ id INTEGER PRIMARY KEY, model_id TEXT NOT NULL, symbol TEXT NOT NULL, origin TEXT NOT NULL,
+ horizon INTEGER NOT NULL, observed_at TEXT NOT NULL, status TEXT NOT NULL, details TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS immutable_sr_update BEFORE UPDATE ON settlement_references BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_sr_delete BEFORE DELETE ON settlement_references BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_sa_update BEFORE UPDATE ON settlement_audit BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_sa_delete BEFORE DELETE ON settlement_audit BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_policy_update BEFORE UPDATE ON policy_decisions BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_policy_delete BEFORE DELETE ON policy_decisions BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_f_update BEFORE UPDATE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
@@ -119,6 +130,12 @@ def record(path,report,bundle):
                         continue
                     db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)",
                         (key[0],key[1],key[2],target,key[3],now,current[0],current[1],current[3]))
+                    reference=f.get("settlement_reference")
+                    if reference is not None:
+                        if reference["contract"]!=bundle.get("pit_contract") or not origin_window_open(latest,reference["cutoff"]):
+                            raise ValueError("Invalid settlement reference contract")
+                        db.execute("INSERT INTO settlement_references VALUES(?,?,?,?,?)",
+                                   (*key,json.dumps(reference,sort_keys=True,allow_nan=False)))
                     if category=="baseline": baseline_inserted+=1
                     elif category=="expert": expert_inserted+=1
                     elif category=="research": research_inserted+=1
@@ -128,11 +145,16 @@ def record(path,report,bundle):
         db.close()
     return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"bandit_inserted":bandit_inserted,"origin":latest}
 
-def settle(path,prices):
+def settle(path,prices,store=None,cutoff=None):
     validate_sessions(prices)
-    current=latest_completed()
+    cutoff=pd.Timestamp.now(tz="UTC") if cutoff is None else pd.Timestamp(cutoff)
+    if cutoff.tzinfo is None or cutoff>pd.Timestamp.now(tz="UTC"):raise ValueError("Invalid settlement cutoff")
+    current=latest_completed(cutoff)
     lookup=prices.set_index(["symbol","date"]).close
-    db=connect(path); settled=0; revisions=0; missing=0
+    db=connect(path); settled=0; revisions=0; missing=0; reconciled=0
+    def audit(mid,symbol,origin,horizon,status,detail):
+        db.execute("INSERT INTO settlement_audit(model_id,symbol,origin,horizon,observed_at,status,details) VALUES(?,?,?,?,?,?,?)",
+                   (mid,symbol,origin,horizon,cutoff.isoformat(),status,json.dumps(detail,sort_keys=True,allow_nan=False)))
     try:
         with db:
             rows=db.execute("""SELECT f.model_id,f.symbol,f.origin,f.target,f.horizon,f.reference_close
@@ -141,21 +163,31 @@ def settle(path,prices):
             for mid,symbol,origin,target,horizon,ref in rows:
                 a=(symbol,pd.Timestamp(origin)); b=(symbol,pd.Timestamp(target))
                 if a not in lookup.index or b not in lookup.index:
-                    missing+=1; continue
+                    missing+=1; audit(mid,symbol,origin,horizon,"missing_prices",{}); continue
                 observed=float(lookup.loc[a])
                 # Historical adjusted prices may be revised. Do not silently
                 # mix scales or manufacture a return when origin data changed.
                 if not np.isclose(observed,ref,rtol=1e-6,atol=1e-8):
-                    revisions+=1; continue
-                actual=float(lookup.loc[b]/ref-1)
+                    reference=db.execute("SELECT details FROM settlement_references WHERE model_id=? AND symbol=? AND origin=? AND horizon=?",(mid,symbol,origin,horizon)).fetchone()
+                    if store is None or reference is None:
+                        revisions+=1; audit(mid,symbol,origin,horizon,"revision_pending",{"reason":"missing_original_raw_reference_or_store"});continue
+                    from .settlement_evidence import reconcile
+                    try:
+                        actual,detail=reconcile(store,json.loads(reference[0]),symbol,origin,target,cutoff,observed,float(lookup.loc[b]))
+                    except ValueError as exc:
+                        revisions+=1; audit(mid,symbol,origin,horizon,"revision_pending",{"reason":str(exc)});continue
+                    audit(mid,symbol,origin,horizon,"reconciled",detail);reconciled+=1
+                else:
+                    actual=float(lookup.loc[b]/ref-1)
+                    audit(mid,symbol,origin,horizon,"unchanged_origin",{"method":"same_reference_adjusted_close"})
                 db.execute("INSERT INTO outcomes VALUES(?,?,?,?,?,?)",
                            (mid,symbol,origin,horizon,datetime.now(timezone.utc).isoformat(),actual))
                 settled+=1
     finally:
         db.close()
-    return {"settled":settled,"missing_prices":missing,"origin_price_revisions":revisions}
+    return {"settled":settled,"missing_prices":missing,"origin_price_revisions":revisions,"reconciled_revisions":reconciled}
 
-def compare(path,champion,challenger,start,end,expected_symbols=None):
+def compare(path,champion,challenger,start,end,expected_symbols=None,alpha=.05):
     if champion==challenger or pd.Timestamp(start)>pd.Timestamp(end):
         raise ValueError("Need two distinct models and an ordered review window")
     start=pd.Timestamp(start).date().isoformat(); end=pd.Timestamp(end).date().isoformat()
@@ -183,7 +215,7 @@ def compare(path,champion,challenger,start,end,expected_symbols=None):
     paired["target"]=(paired.actual_return_new>0).astype(int)
     old=paired.p_old.to_numpy(); new=paired.p_new.to_numpy()
     a=evaluate(paired.target,old); b=evaluate(paired.target,new)
-    ci=paired_block_ci(paired,new,old,horizon)
+    ci=paired_block_ci(paired,new,old,horizon,alpha=alpha)
     # Require equal evaluated coverage, enough time blocks and lower proper scores.
     coverage=len(paired)==len(left)==len(right)==expected_counts[0]==expected_counts[1]
     expected_dates=sessions(start,end)
@@ -226,7 +258,11 @@ def promote(registry,ledger,champion,challenger,start,end):
         raise ValueError("Review window overlaps historical evaluation")
     if old.get("data_universe")!=new.get("data_universe"):
         raise ValueError("Promotion requires the same declared symbol universe")
-    review=compare(ledger,champion,challenger,start,end,new.get("data_universe"))
+    review=compare(ledger,champion,challenger,start,end,new.get("data_universe"),alpha=.05/6)
+    baselines=review_baselines(ledger,new,start,end)
+    review["baseline_review"]=baselines
+    review["passed"]=bool(review["passed"] and baselines["all_individual_gates_passed"])
+    review["scope"]="reviewed_research_model_not_live_approval"
     state["review_end"]=pd.Timestamp(end).date().isoformat()
     state["review"]=review
     if review["passed"]:
@@ -281,7 +317,7 @@ def review_baselines(path,bundle,start,end):
         raise ValueError("Prospective window must follow historical evaluation")
     names=("neutral","historical","ticker_prior","momentum","trailing_frequency")
     result={n:compare(path,bundle["model_id"]+":baseline:"+n,bundle["model_id"],
-                      start,end,bundle["data_universe"]) for n in names}
+                      start,end,bundle["data_universe"],alpha=.05/6) for n in names}
     # Individual intervals are exploratory; report no automatic approval.
     return {"model_id":bundle["model_id"],"comparisons":result,
             "all_individual_gates_passed":all(r["passed"] for r in result.values()),
