@@ -1,4 +1,4 @@
-# Foresight 0.1 — Financial forecasting lab
+# Foresight 0.2 — Financial forecasting lab
 
 An independent CPU-friendly research pipeline for US equities. Estimates the probability that an adjusted close will rise over the next seven observed trading sessions. It is not a trading bot, and no predictive edge has been established.
 
@@ -27,7 +27,7 @@ Set SEC_USER_AGENT to a descriptive organization/contact email for EDGAR and ALP
 ## Design
 - Daily features use information available by the close; labels use the close seven rows ahead per symbol. A row must represent one actual exchange session; missing sessions must be corrected upstream.
 - Chronological holdout across all tickers, with training labels ending strictly before the first test date. No random split, no fitting preprocessors on test data.
-- Logistic regression and constant historical up-frequency baseline, evaluated with Brier score, log loss and directional accuracy. Final model is refit on all matured labels for the latest-date forecast, separate from holdout metrics.
+- Prediction Core 0.2: purged walk-forward selection of two of three CPU estimators, separate sigmoid calibration, untouched chronological holdout, three baselines, approximate date-block uncertainty test, and abstention. Latest model is refit on matured labels with a separate calibration block. See [prediction methodology](docs/prediction-core.md).
 - Prediction is close-to-close directional research, not a tradable return estimate. No commissions, slippage, execution simulator, calibration study, or survivorship-bias adjustment yet.
 - JSON output includes dataset date, features, training/test counts and metrics. Optional append-only forecast journal: --journal data/forecasts.jsonl. Do not treat old forecasts as live prices.
 - No external generative AI API or GPU required. Live deployment, scheduling and feedback-based promotion of new models are later milestones.

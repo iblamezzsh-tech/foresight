@@ -129,34 +129,6 @@ def metrics(y, p):
 
 
 def run(prices, events=None, horizon=7):
-    all_rows = features(prices, events, horizon)
-    cols = MARKET_FEATURES + (EVENT_FEATURES if events is not None and not events.empty else [])
-    eligible = all_rows.dropna(subset=["ret20", "vol20", "target", "label_end"])
-    train, test, cutoff = chronological_split(eligible)
-    model = make_model()
-    model.fit(train[cols], train.target.astype(int))
-    p = model.predict_proba(test[cols])[:, 1]
-    base = np.full(len(test), train.target.mean())
-    scores = {"model": metrics(test.target, p), "baseline": metrics(test.target, base)}
-    # The final model is independent of the historical holdout evaluation.
-    final = make_model()
-    final.fit(eligible[cols], eligible.target.astype(int))
-    latest_date = all_rows.date.max()
-    latest = all_rows.loc[all_rows.date == latest_date].dropna(subset=["ret20", "vol20"])
-    if latest.empty:
-        raise ValueError("No eligible current observations")
-    probabilities = final.predict_proba(latest[cols])[:, 1]
-    forecasts = [{"symbol": row.symbol, "as_of": row.date.date().isoformat(),
-                  "reference_close": float(row.close), "p_up": float(prob),
-                  "p_not_up": float(1-prob)}
-                 for row, prob in zip(latest.itertuples(), probabilities)]
-    return {"version": "0.1.0", "horizon_sessions": horizon,
-            "target": "strictly positive adjusted close-to-close return",
-            "features": cols, "holdout_start": cutoff.date().isoformat(),
-            "train_rows": len(train), "test_rows": len(test),
-            "final_train_rows": len(eligible), "metrics": scores,
-            "forecast_as_of": latest_date.date().isoformat(),
-            "forecasts": forecasts,
-            "warnings": ["Research only; no validated trading edge.",
-                         "Probabilities are not independently calibrated.",
-                         "Verify dataset licensing, coverage and freshness."]}
+    """Compatibility entry point for the versioned prediction engine."""
+    from .prediction import run_prediction
+    return run_prediction(prices, events, horizon)
