@@ -65,3 +65,6 @@ Record-level incremental revisions, publication/availability/receipt clocks, his
 
 ## Advanced intelligence extensions
 Optional deep shadow expert, recorded-reward bandit, bounded local autonomous research cycle, and domain evidence reasoning (not AGI). See [advanced intelligence](docs/advanced-intelligence.md). Primary forecasts and approval policy are unchanged.
+
+## Integrated research contracts
+See [integration contracts](docs/integration-contracts.md) for observed Data V3 inputs, shared cutoffs, expert catalog, reward policy, settlement audit and controlled autonomous collection. All outputs remain research-only.

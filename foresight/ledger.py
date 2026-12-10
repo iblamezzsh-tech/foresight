@@ -125,6 +125,9 @@ def record(path,report,bundle):
                         raise ValueError("Invalid forecast probability")
                     previous=db.execute("SELECT p,reference_close,target,status FROM forecasts WHERE model_id=? AND symbol=? AND origin=? AND horizon=?",key).fetchone()
                     if previous is not None:
+                        prior_ref=db.execute("SELECT details FROM settlement_references WHERE model_id=? AND symbol=? AND origin=? AND horizon=?",key).fetchone()
+                        if f.get("settlement_reference") is not None and (prior_ref is None or json.loads(prior_ref[0])!=f["settlement_reference"]):
+                            raise ValueError("Attempted revision of immutable raw reference")
                         if previous!=current:
                             raise ValueError("Attempted revision of immutable forecast")
                         continue
@@ -199,7 +202,7 @@ def compare(path,champion,challenger,start,end,expected_symbols=None,alpha=.05):
         expected_counts=[]
         for mid in (champion,challenger):
             expected_counts.append(db.execute("SELECT COUNT(*) FROM forecasts WHERE model_id=? AND origin BETWEEN ? AND ? AND target<=?",(mid,start,end,end)).fetchone()[0])
-            frames.append(pd.read_sql_query("""SELECT symbol,origin,target,horizon,p,actual_return
+            frames.append(pd.read_sql_query("""SELECT symbol,origin,target,horizon,p,actual_return,reference_close,created_at,settled_at
                FROM forecasts JOIN outcomes USING(model_id,symbol,origin,horizon)
                WHERE model_id=? AND origin BETWEEN ? AND ? AND target<=?""",
                db,params=(mid,start,end,end)))
@@ -212,6 +215,16 @@ def compare(path,champion,challenger,start,end,expected_symbols=None,alpha=.05):
     if paired.horizon.nunique()!=1 or not np.allclose(paired.actual_return_old,paired.actual_return_new,atol=1e-8,rtol=1e-8):
         raise ValueError("Inconsistent paired outcomes or horizons")
     horizon=int(paired.horizon.iloc[0]); paired["date"]=pd.to_datetime(paired.origin)
+    if not np.allclose(paired.reference_close_old,paired.reference_close_new,rtol=1e-8,atol=1e-8):
+        raise ValueError("Paired origin references differ")
+    # Verify real observation and settlement chronology before scoring.
+    from .clock import observation_cutoff
+    clock_ok=True
+    for origin,target,created_old,created_new,settled_old,settled_new in paired[["origin","target","created_at_old","created_at_new","settled_at_old","settled_at_new"]].drop_duplicates().itertuples(index=False,name=None):
+        close=observation_cutoff(target)
+        if target_session(origin,horizon).date().isoformat()!=target or not all(origin_window_open(origin,t) for t in (created_old,created_new)) or not all(pd.Timestamp(t)>=close for t in (settled_old,settled_new)):
+            clock_ok=False;break
+    if not clock_ok:return {"passed":False,"reason":"invalid_prospective_clock","rows":len(paired)}
     paired["target"]=(paired.actual_return_new>0).astype(int)
     old=paired.p_old.to_numpy(); new=paired.p_new.to_numpy()
     a=evaluate(paired.target,old); b=evaluate(paired.target,new)

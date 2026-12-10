@@ -100,14 +100,17 @@ def attach(path,report,bundle,now):
     # For comparable coverage, only select a shadow arm if it wins on the
     # same historical cohorts as the core winner, not a different event subset.
     core_action=policy["action"]
+    decisions={}
     for name in sorted(eligible):
         if name==core_action:continue
         matched=from_ledger(path,bundle["model_id"],sorted({"neutral",core_action,name}),
                             symbols,report["forecast_as_of"],now)
+        decisions[name]={"compared_to":core_action,**matched}
         if matched["action"]==name and matched["cohorts"]>=MIN_COHORTS:
             core_action=name
     policy=dict(policy,action=core_action,shadow_comparisons=comparisons,
-                available_shadow_arms=sorted(eligible),selection_scope="matched_research_only")
+                available_shadow_arms=sorted(eligible),matched_decisions=decisions,
+                selection_scope="fixed_order_matched_research_only")
     for f in forecasts:
         f["bandit_shadow"]={"policy":POLICY,"action":core_action,
             "p_up":float(arm_value(f,core_action)),"weight":0.}

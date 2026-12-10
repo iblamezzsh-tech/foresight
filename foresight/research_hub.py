@@ -198,6 +198,25 @@ def headline_predictions(model,raw,keys,observed_before=None):
 def predict(state,prices,keys,raw,observed_before=None):
     if state["schema"] not in (1,SCHEMA):raise ValueError("Unsupported research schema")
     if not state["models"]:return {}
+    # Archive-only events cannot be treated as contemporaneous live evidence.
+    # If observation timestamps are supplied, conservatively align the later
+    # of publication and actual receipt to the next session.
+    if observed_before is not None:
+        raw=dict(raw)
+        for name,pub in (("event","article_date"),("earnings","date_pub"),("filing","filing_date")):
+            if name not in raw:continue
+            f=raw[name]
+            if "observed_at" not in f:
+                raw.pop(name);continue
+            from .information_v2 import stamp
+            f=f.copy()
+            receipt=f.observed_at.map(stamp)
+            published=f[pub].map(lambda x:pd.Timestamp(x,tz="UTC") if pd.Timestamp(x).tzinfo is None else pd.Timestamp(x).tz_convert("UTC"))
+            f=f.loc[(receipt<=observed_before)&(published<=receipt)].copy()
+            if f.empty:
+                raw.pop(name);continue
+            f[pub]=receipt.loc[f.index].map(lambda t:t.isoformat())
+            raw[name]=f
     frames,_,_=panels(prices,raw)
     out={}
     for name,model in state["models"].items():
@@ -255,6 +274,6 @@ def attach(report,state,pred):
         key=(row["symbol"],row["as_of"])
         row["research_experts"]={name:{"p_up":lookup.get(name,{}).get(key),"weight":0.,
             "status":"shadow_prediction" if key in lookup.get(name,{}) else "unavailable",
-            "reason":None if key in lookup.get(name,{}) else state["status"].get(name,{}).get("reason","no_eligible_current_observation")}
+            "reason":None if key in lookup.get(name,{}) else (state["status"].get(name,{}).get("reason") or "no_eligible_current_observation")}
             for name in tuple(dict.fromkeys((*NAMES,*state["status"])))}
     return report

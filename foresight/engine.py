@@ -113,13 +113,15 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     prices,events=normalize(prices,events,as_of)
     targets,context=split_context(prices)
     data,cols=panel(prices,events,horizon)
+    from .clock import observation_cutoff
+    observation_cutoff(data.date.max(),observed_before)
     pit_contract=pit_manifest=None
     if pit_config is not None:
         from .pit_bridge import augment,coverage
         data,cols,pit_contract,pit_manifest=augment(data,cols,pit_config,observed_before)
     eligible=data.loc[context_complete(data,cols)].dropna(subset=["ret60","vol20","target","label_end","future_return"])
     train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
-    if pit_contract is not None and any(coverage(part)<.8 for part in (train,cal,test)):
+    if pit_contract is not None and (any(coverage(part)<.8 for part in (train,cal,test)) or coverage(data.loc[data.date==data.date.max()])!=1.):
         raise ValueError("PIT research requires 80% complete price-feature coverage in each partition")
     recipes,weights,regimes,inner_scores,audit,stack,stack_audit=select_nested(train,cols)
     models=fit_family(train,cols,recipes)
