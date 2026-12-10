@@ -56,3 +56,5 @@ primary model schema. All experiments are research-only.
 
 Each stage requires passing functional and evidence gates appropriate to its
 purpose. No code-only change can certify actual future predictive skill.
+
+Available shadow probabilities are recorded by the standard forecast --ledger path with the primary forecast in the same SQLite transaction. Missing expert values are not written as fake probabilities. Existing research-state and frozen workflow are preserved; the new hub is available for new model runs, not silently inserted into the archived model.

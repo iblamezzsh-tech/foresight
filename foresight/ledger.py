@@ -56,6 +56,7 @@ def record(path,report,bundle):
     inserted=0
     baseline_inserted=0
     expert_inserted=0
+    research_inserted=0
     try:
         with db:
             for f in report["forecasts"]:
@@ -71,6 +72,16 @@ def record(path,report,bundle):
                     from .stacking import EXPERTS
                     if name not in EXPERTS: raise ValueError("Unknown expert")
                     entries.append((bundle["model_id"]+":expert:"+name,p,"expert","expert"))
+                if f.get("research_experts"):
+                    from .research_hub import NAMES
+                    for name,entry in f["research_experts"].items():
+                        if name not in NAMES or entry["weight"]!=0:
+                            raise ValueError("Invalid shadow research expert")
+                        if entry["status"]=="unavailable" and entry["p_up"] is None:
+                            continue
+                        if entry["status"]!="shadow_prediction" or entry["p_up"] is None:
+                            raise ValueError("Invalid shadow research status")
+                        entries.append((bundle["model_id"]+":research:"+name,entry["p_up"],"research","research"))
                 for mid,p,status,category in entries:
                     key=(mid,f["symbol"],latest,bundle["horizon"])
                     current=(p,f["reference_close"],target,status)
@@ -85,10 +96,11 @@ def record(path,report,bundle):
                         (key[0],key[1],key[2],target,key[3],now,current[0],current[1],current[3]))
                     if category=="baseline": baseline_inserted+=1
                     elif category=="expert": expert_inserted+=1
+                    elif category=="research": research_inserted+=1
                     else: inserted+=1
     finally:
         db.close()
-    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"origin":latest}
+    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"origin":latest}
 
 def settle(path,prices):
     validate_sessions(prices)

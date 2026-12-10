@@ -51,7 +51,8 @@ def inputs(root):
     if config.is_file() and db.is_file():
         raw=config.read_bytes(); hashes[config.name]=hashlib.sha256(raw).hexdigest()
         mid=json.loads(raw)["model_id"]
-        with sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True) as conn:
+        from contextlib import closing
+        with closing(sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True)) as conn:
             rows=conn.execute("""SELECT f.symbol,f.origin,f.target,o.actual_return,o.settled_at,f.created_at
                 FROM forecasts f JOIN outcomes o USING(model_id,symbol,origin,horizon)
                 WHERE f.model_id=? AND f.horizon=3 ORDER BY f.symbol,f.origin""",(mid,)).fetchall()
@@ -119,6 +120,9 @@ def train_headline(raw,train,cutoff):
     return headlines.fit_headline_expert(selected,outcomes,cutoff)
 
 def fit(prices,train,raw,cutoff):
+    cutoff=pd.Timestamp(cutoff)
+    if train.empty or not (train.date.lt(cutoff)&train.label_end.lt(cutoff)).all():
+        raise ValueError("Research training keys must mature strictly before cutoff")
     frames,reasons,cols=panels(prices,raw)
     state={"schema":SCHEMA,"models":{},"status":{}}
     for name in NAMES:
@@ -164,6 +168,7 @@ def headline_predictions(model,raw,keys,observed_before=None):
 
 def predict(state,prices,keys,raw,observed_before=None):
     if state["schema"]!=SCHEMA:raise ValueError("Unsupported research schema")
+    if not state["models"]:return {}
     frames,_,_=panels(prices,raw)
     out={}
     for name,model in state["models"].items():
