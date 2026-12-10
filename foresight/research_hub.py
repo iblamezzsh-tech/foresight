@@ -1,0 +1,211 @@
+"""Shared, frozen shadow experts for the main three-session engine.
+
+All candidate probabilities are diagnostic. No candidate modifies the main
+probability, distribution, historical gate, or approved forecast status.
+"""
+from pathlib import Path
+import hashlib
+import json
+import sqlite3
+import numpy as np
+import pandas as pd
+from . import factor_research as factor, event_research as event
+from . import earnings_research as earnings, filing_reaction as filing
+from . import transfer, headlines
+from .context import split_context
+from .prediction import evaluate, paired_block_ci
+from .evaluation import date_scores
+from .sessions import origin_window_open, target_session
+from .stacking import date_weights
+
+SCHEMA=1
+NAMES=("factor","event","earnings","filing","transfer","headline")
+INPUTS={"event":"news.csv","earnings":"earnings.csv","filing":"filings.csv"}
+MIN_DATES=50
+
+def catalog(reason="research_not_requested"):
+    return {"schema":SCHEMA,"mode":"shadow_only","experts":{
+        name:{"status":"unavailable","reason":reason,"weight":0.} for name in NAMES}}
+
+def inputs(root):
+    out={}; hashes={}
+    if root is None:return out,hashes
+    root=Path(root)
+    if not root.is_dir():raise ValueError("Research input directory does not exist")
+    for name,filename in INPUTS.items():
+        path=root/filename
+        if path.is_file():
+            raw=path.read_bytes()
+            hashes[filename]=hashlib.sha256(raw).hexdigest()
+            import io
+            out[name]=pd.read_csv(io.BytesIO(raw),low_memory=False)
+    snapshots=[]
+    for path in sorted((root/"headlines").glob("*.json")):
+        raw=path.read_bytes()
+        hashes["headlines/"+path.name]=hashlib.sha256(raw).hexdigest()
+        snapshots.extend(json.loads(raw)["snapshots"])
+    if snapshots:out["headline"]=snapshots
+    # Explicit provenance identifies the model that actually generated the
+    # original outcome journal. No arbitrary CSV labels for observed headlines.
+    config=root/"headline-source.json"; db=root/"experience.db"
+    if config.is_file() and db.is_file():
+        raw=config.read_bytes(); hashes[config.name]=hashlib.sha256(raw).hexdigest()
+        mid=json.loads(raw)["model_id"]
+        with sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True) as conn:
+            rows=conn.execute("""SELECT f.symbol,f.origin,f.target,o.actual_return,o.settled_at,f.created_at
+                FROM forecasts f JOIN outcomes o USING(model_id,symbol,origin,horizon)
+                WHERE f.model_id=? AND f.horizon=3 ORDER BY f.symbol,f.origin""",(mid,)).fetchall()
+        outcomes={(s,d):{"target":t,"actual_return":v,"settled_at":at}
+                  for s,d,t,v,at,created in rows if origin_window_open(d,created)}
+        out["outcomes"]=outcomes
+        hashes["headline_outcomes"]=hashlib.sha256(json.dumps(rows,separators=(",",":")).encode()).hexdigest()
+    return out,hashes
+
+def panels(prices,raw):
+    targets,context=split_context(prices)
+    universe=sorted(targets.symbol.unique())
+    context=context.copy()
+    context["symbol"]=context.symbol.str.removeprefix("CTX:")
+    available=set(context.symbol)
+    if set(universe)&available:
+        raise ValueError("Research context and target symbols must be disjoint")
+    frames={}; reasons={}
+    if "QQQ" not in available:
+        return frames,{name:"missing_CTX:QQQ" for name in NAMES if name!="headline"},None
+    q=context[context.symbol=="QQQ"]
+    base=factor.factor_panel(pd.concat([targets,q],ignore_index=True))
+    base=base.dropna(subset=["beta60","resid_vol20","m_vol20","m_ret1"])
+    frames["factor"]=base
+    start,end=targets.date.min(),targets.date.max()
+    for name in INPUTS:
+        if name not in raw:
+            reasons[name]="missing_"+INPUTS[name];continue
+        try:
+            if name=="event":
+                f=event.merge_news(base,event.align_news(raw[name],universe,start,end))
+                frames[name]=f[f.has_archive_news].copy()
+            elif name=="earnings":
+                frames[name]=earnings.merge_events(base,earnings.align_earnings(raw[name],universe,start,end))
+            else:
+                e=filing.align(raw[name],universe,start,end)
+                frames[name]=filing.panel_events(base,e) if not e.empty and not base.empty else base.iloc[:0].copy()
+        except ValueError as exc:
+            reasons[name]="invalid_or_empty_input: "+str(exc)
+    cols=None
+    if set(transfer.CONTEXT).issubset(available):
+        f,cols=transfer.panel(pd.concat([targets,context[context.symbol.isin(transfer.CONTEXT)]],ignore_index=True))
+        frames["transfer"]=f.dropna(subset=["beta60","resid_vol20","m_vol20"]+
+            [f"context_{s}_1" for s in transfer.CONTEXT[1:]])
+    else:reasons["transfer"]="missing_context: "+",".join(sorted(set(transfer.CONTEXT)-available))
+    return frames,reasons,cols
+
+def match(frame,keys,labeled=False):
+    """Match to core keys; never broaden a training or evaluation population."""
+    use=["symbol","date"]+(["target","label_end"] if labeled else [])
+    k=keys[use].copy()
+    if labeled:k=k.rename(columns={"target":"core_target","label_end":"core_label_end"})
+    f=frame.merge(k,on=["symbol","date"],how="inner",validate="one_to_one",sort=False)
+    if labeled:
+        f=f.dropna(subset=["target","label_end"])
+        if not (f.target.eq(f.core_target)&f.label_end.eq(f.core_label_end)).all():
+            raise ValueError("Research/core label mismatch")
+    return f
+
+def train_headline(raw,train,cutoff):
+    rows=raw.get("headline",[])
+    keys={(s,d.date().isoformat()) for s,d in zip(train.symbol,train.date)}
+    outcomes=raw.get("outcomes",{})
+    selected=[r for r in rows if (r["symbol"],r["origin"]) in keys]
+    return headlines.fit_headline_expert(selected,outcomes,cutoff)
+
+def fit(prices,train,raw,cutoff):
+    frames,reasons,cols=panels(prices,raw)
+    state={"schema":SCHEMA,"models":{},"status":{}}
+    for name in NAMES:
+        if name=="headline":
+            if "headline" not in raw or "outcomes" not in raw:
+                state["status"][name]={"status":"unavailable","reason":"missing_observed_headlines_or_outcomes"};continue
+            h=train_headline(raw,train,pd.Timestamp(cutoff,tz="UTC") if pd.Timestamp(cutoff).tzinfo is None else pd.Timestamp(cutoff))
+            state["status"][name]={"status":h["status"],"train_rows":h["rows"],"train_dates":h["dates"]}
+            if h["model"] is not None:state["models"][name]=h
+            continue
+        if name not in frames:
+            state["status"][name]={"status":"unavailable","reason":reasons.get(name,"missing_inputs")};continue
+        tr=match(frames[name],train,True)
+        if name=="factor":tr=tr.dropna(subset=["market_target"])
+        if len(tr)<100 or tr.date.nunique()<MIN_DATES or tr.target.nunique()!=2 or (name=="factor" and tr.market_target.nunique()!=2):
+            state["status"][name]={"status":"unavailable","reason":"insufficient_matured_training",
+                                   "train_rows":len(tr),"train_dates":int(tr.date.nunique())};continue
+        if name=="factor":model=factor.fit_candidate(tr)
+        elif name=="event":model=event.fit(tr)
+        elif name=="earnings":model={n:earnings.fit(tr,c) for n,c in (("price",earnings.BASE),("earnings",earnings.EARN),("joint",earnings.BASE+earnings.EARN))}
+        elif name=="filing":model=earnings.fit(tr,earnings.BASE+filing.EXTRA)
+        else:model=transfer.fit(tr,cols)
+        state["models"][name]=model
+        state["status"][name]={"status":"trained_shadow","train_rows":len(tr),"train_dates":int(tr.date.nunique()),
+                                "train_label_end":tr.label_end.max().date().isoformat()}
+    return state
+
+def headline_predictions(model,raw,keys,observed_before=None):
+    wanted={(s,d.date().isoformat()) for s,d in zip(keys.symbol,keys.date)}
+    rows=[]; seen=set()
+    for r in raw.get("headline",[]):
+        k=(r["symbol"],r["origin"])
+        if k not in wanted:continue
+        if k in seen:raise ValueError("Duplicate headline snapshot")
+        seen.add(k)
+        if r["target"]!=target_session(r["origin"],3).date().isoformat():continue
+        if not origin_window_open(r["origin"],r["observed_at"]):continue
+        if observed_before is not None and pd.Timestamp(r["observed_at"])>observed_before:continue
+        rows.append(r)
+    if not rows:return pd.DataFrame(columns=["symbol","date","p"])
+    p=headlines.predict_headlines(model,rows)
+    return pd.DataFrame({"symbol":[r["symbol"] for r in rows],"date":pd.to_datetime([r["origin"] for r in rows]),"p":p})
+
+def predict(state,prices,keys,raw,observed_before=None):
+    if state["schema"]!=SCHEMA:raise ValueError("Unsupported research schema")
+    frames,_,_=panels(prices,raw)
+    out={}
+    for name,model in state["models"].items():
+        if name=="headline":
+            out[name]=headline_predictions(model,raw,keys,observed_before);continue
+        if name not in frames:continue
+        f=match(frames[name],keys)
+        if f.empty:continue
+        if name=="factor":p=factor.predictions(model,f)["factor"]
+        elif name=="event":p=event.predict(model,f)["joint"]
+        elif name=="earnings":p=model["joint"].predict_proba(f[earnings.BASE+earnings.EARN])[:,1]
+        elif name=="filing":p=model.predict_proba(f[earnings.BASE+filing.EXTRA])[:,1]
+        else:p=transfer.predict(model,f)["ensemble_shrink"]
+        if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid research probability")
+        out[name]=f[["symbol","date"]].assign(p=p)
+    return out
+
+def evaluate_matched(state,pred,test,primary):
+    result=catalog()
+    reference=test[["symbol","date","target"]].copy()
+    reference["primary"]=primary
+    for name in NAMES:
+        report={**state["status"][name],"weight":0.}
+        f=reference.merge(pred.get(name,pd.DataFrame(columns=["symbol","date","p"])),on=["symbol","date"],how="inner",validate="one_to_one") if name in pred else reference.iloc[:0]
+        report.update({"test_rows":len(f),"coverage":len(f)/len(reference) if len(reference) else 0.})
+        if len(f):
+            p=f.p.to_numpy(); b=f.primary.to_numpy(); n=np.full(len(f),.5)
+            report.update({"metrics":{**evaluate(f.target,p),**date_scores(f,p)},
+                           "matched_primary":{**evaluate(f.target,b),**date_scores(f,b)},
+                           "matched_neutral":{**evaluate(f.target,n),**date_scores(f,n)},
+                           "paired_brier_vs_primary":paired_block_ci(f,p,b,3,alpha=.05/len(NAMES)),
+                           "evidence":"exploratory_matched_subset_not_promotion"})
+        result["experts"][name]=report
+    return result
+
+def attach(report,state,pred):
+    lookup={name:{(s,d.date().isoformat()):float(p) for s,d,p in zip(f.symbol,f.date,f.p)}
+            for name,f in pred.items()}
+    for row in report["forecasts"]:
+        key=(row["symbol"],row["as_of"])
+        row["research_experts"]={name:{"p_up":lookup.get(name,{}).get(key),"weight":0.,
+            "status":"shadow_prediction" if key in lookup.get(name,{}) else "unavailable",
+            "reason":None if key in lookup.get(name,{}) else state["status"].get(name,{}).get("reason","no_eligible_current_observation")}
+            for name in NAMES}
+    return report

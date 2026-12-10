@@ -105,7 +105,7 @@ def gate(test,p,base,horizon,calibrated):
                     for n in base))
     return passed,score,scores,intervals
 
-def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None):
+def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None):
     if not isinstance(horizon,int) or not 1<=horizon<=30:
         raise ValueError("Horizon must be an integer from 1 to 30 sessions")
     prices,events=normalize(prices,events,as_of)
@@ -230,6 +230,19 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                         "Survivorship and vendor revisions require a point-in-time licensed dataset.",
                         "Source coverage, revisions, and current universe are not independently certified.",
                         "Repeated external holdout access cannot be prevented."]}
+    from . import research_hub as research
+    report["research"]=research.catalog("three_session_only" if horizon!=3 else "research_not_requested")
+    if research_dir is not None and horizon==3:
+        raw,hashes=research.inputs(research_dir)
+        shadow=research.fit(prices,train,raw,cal_start)
+        bundle["research_shadow"]=shadow
+        bundle["research_input_hashes"]=hashes
+        # Research artifacts have distinct identities; primary probabilities are unchanged.
+        bundle["model_id"]=hashlib.sha256(json.dumps({"primary":bundle["model_id"],"research_schema":research.SCHEMA,
+            "inputs":hashes},sort_keys=True).encode()).hexdigest()[:24]
+        report["model_id"]=bundle["model_id"]
+        report["research"]=research.evaluate_matched(shadow,research.predict(shadow,prices,test,raw),test,p)
+        report["research"]["input_hashes"]=hashes
     if not registry:
         report["evidence"]["passed"]=False
         report["evidence"]["reason"]="unregistered_experiment"
@@ -241,6 +254,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             report["evidence"]["reason"]="reused_holdout"
             bundle["historical_evidence"]=False
     report.update(forecast_panel(bundle,data))
+    if "research_shadow" in bundle:
+        keys=data.loc[data.date==data.date.max(),["symbol","date"]]
+        research.attach(report,shadow,research.predict(shadow,prices,keys,raw,pd.Timestamp.now(tz="UTC")))
     return report
 
 def forecast_panel(bundle,data):
@@ -301,7 +317,7 @@ def forecast_panel(bundle,data):
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
-def predict_saved(bundle,prices,events=None,as_of=None):
+def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
     with threadpool_limits(limits=1):
         prices,events=normalize(prices,events,as_of)
         targets,context=split_context(prices)
@@ -312,5 +328,15 @@ def predict_saved(bundle,prices,events=None,as_of=None):
             raise ValueError("Registered model uses a different engine version; retain its original environment")
         if cols!=bundle["features"]:
             raise ValueError("Feature schema differs from registered model")
-        return {"version":bundle["version"],"model_id":bundle["model_id"],
+        report={"version":bundle["version"],"model_id":bundle["model_id"],
                 "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data)}
+        from . import research_hub as research
+        report["research"]=research.catalog("no_registered_shadow_models")
+        if "research_shadow" in bundle:
+            raw,hashes=research.inputs(research_dir)
+            shadow=bundle["research_shadow"]
+            keys=data.loc[data.date==data.date.max(),["symbol","date"]]
+            pred=research.predict(shadow,prices,keys,raw,pd.Timestamp.now(tz="UTC"))
+            report["research"]={"schema":research.SCHEMA,"mode":"shadow_only","experts":shadow["status"],"input_hashes":hashes}
+            research.attach(report,shadow,pred)
+        return report

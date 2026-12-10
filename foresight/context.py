@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 
 PREFIX="CTX:"
-SUPPORTED=("QQQ","SPY","TLT","HYG","SMH")
+SUPPORTED=("QQQ","SPY","TLT","HYG","SMH","IWM","XLE","XLF","XLV")
 
 def split_context(prices):
     mask=prices.symbol.str.startswith(PREFIX)

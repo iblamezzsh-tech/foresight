@@ -1,6 +1,6 @@
-# Foresight 0.6 — Financial forecasting lab
+# Foresight — Financial forecasting lab
 
-An independent CPU-friendly research pipeline for US equities. Estimates the probability that an adjusted close will rise over the next seven observed trading sessions. It is not a trading bot, and no predictive edge has been established.
+An independent CPU-friendly research pipeline for US equities. Estimates the probability that an adjusted close will rise over the next three observed trading sessions. It is not a trading bot, and no predictive edge has been established.
 
 ## Quick start (Python 3.11+)
 ```sh
@@ -25,7 +25,7 @@ python -m foresight run --prices data/prices.csv --events data/aapl_filings.csv 
 Set SEC_USER_AGENT to a descriptive organization/contact email for EDGAR and ALPHA_VANTAGE_API_KEY for news. Market downloader uses unofficial yfinance for research; availability and usage rights are not guaranteed. Supply licensed point-in-time data for production. News API limits, coverage and access may vary; a capped response fails rather than silently truncating. Query short windows and assemble separate CSVs without duplicate events. SEC companyfacts includes historical filings, but is not a complete point-in-time archive. The event adapters preserve publication dates and apply a conservative next-calendar-day availability rule. Audit source coverage and revision history before real evaluation. SEC examples capture quarterly revenue and net income only; no analyst-consensus data yet. Alpha Vantage sentiment is a provider-derived feature, not an independently trained news model. Missing events are not proof of no news; use consistent coverage across symbols and time.
 
 ## Design
-- Daily features use information available by the close; labels use the close seven rows ahead per symbol. A row must represent one actual exchange session; missing sessions must be corrected upstream.
+- Daily features use information available by the close; labels use the close three sessions ahead per symbol. A row must represent one actual exchange session; missing sessions must be corrected upstream.
 - Chronological holdout across all tickers, with training labels ending strictly before the first test date. No random split, no fitting preprocessors on test data. Exchange calendar validation rejects gaps within each ticker's observed history.
 - Prediction Core 0.6: nested chronological model selection, regime-aware ensemble, separate calibration, frozen evaluated models, five baselines, distribution forecasts and local prospective learning ledger. See [prediction methodology](docs/prediction-core.md).
 - Prediction is close-to-close directional research, not a tradable return estimate. No commissions, slippage, execution simulator, calibration study, or survivorship-bias adjustment yet.
@@ -51,3 +51,6 @@ Current engine: **0.8.0**. New optional FRED yield-curve and SEC same-filing rat
 Current engine **0.9.0**: ordered lag models (linear and small independently trained MLP), recorded expert probabilities, one-time prospective research artifact. Three trading sessions; research-only.
 
 **Prospective research:** [protocol](docs/research-protocol.md) preserves the frozen V0.9 model and original forecasts, adds recorded-feedback learning and independent headline feature collection. No scheduled paid workloads or approved trading signals.
+
+## Unified research integration
+See [project architecture and optional research inputs](docs/project-architecture.md). Six candidates run alongside the primary engine with zero decision weight. No predictive edge is established.
