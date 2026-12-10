@@ -53,6 +53,14 @@ def main():
             "integrated":benchmark(prices,cal,hold),
             "continual":run(prices,hold,max_blocks=8),
             "limitations":["fixed_survivor_universe_for_provider_benchmark","vendor_revisions_possible","no_point_in_time_certification","no_investment_or_trading_approval"]}
+    if a.real_market or a.prices:
+        # Compare the actual production engine, not just a simplified world
+        # reference. No registry/promotion: historical dates are consumed.
+        from foresight.prediction import run_prediction
+        inputs=output/"research_inputs";inputs.mkdir(exist_ok=True)
+        full=run_prediction(prices,horizon=3,holdout_start=hold,research_dir=inputs)
+        result["full_engine"]={k:full[k] for k in ("model_id","metrics","distribution","evidence","test_rows",
+            "evaluation_keys_sha256","cognitive_core","research","holdout_start","holdout_end")}
     (output/"evaluation.json").write_text(json.dumps(result,indent=2,allow_nan=False))
     print("PREDICTIVE_V3_RESULT "+json.dumps(result,allow_nan=False),flush=True)
 

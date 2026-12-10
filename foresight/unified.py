@@ -28,7 +28,8 @@ def atoms(state,frame,p,horizon):
     n=len(p)
     factor=scale(frame,horizon) if state["mode"]=="scaled" else np.ones(n)
     factor=factor*state["multiplier"]
-    values=np.maximum(factor[:,None]*np.array(state["negative"]+state["positive"])[None,:],-1.)
+    tail=np.array([state.get("negative_multiplier",1.)]*64+[state.get("positive_multiplier",1.)]*64)
+    values=np.maximum(factor[:,None]*np.array(state["negative"]+state["positive"])[None,:]*tail[None,:],-1.)
     weights=np.concatenate([np.repeat(((1-p)/64)[:,None],64,axis=1),
                             np.repeat((p/64)[:,None],64,axis=1)],axis=1)
     return values,weights
@@ -64,14 +65,33 @@ def fit_unified(train,early,late,p_early,p_late,horizon):
     if not candidates:
         raise ValueError("Insufficient signed return samples")
     state=min(candidates,key=lambda pair:pair[0])[1]
-    scores={}
-    for mult in (.8,1.,1.25,1.5):
-        state["multiplier"]=mult
-        v,w=atoms(state,late,p_late,horizon)
-        scores[mult]=date_mean(late,crps(late.future_return,v,w))
-    state["multiplier"]=min(scores,key=lambda m:(scores[m]+.0001*abs(m-1),m))
+    # Calibrate both signed magnitudes without altering direction mass. A
+    # finite grid chooses on development only; coverage and proper scoring
+    # are checked together rather than rewarding gratuitously wide intervals.
+    grid=(.55,.7,.85,1.,1.2,1.45,1.75,2.)
+    scores={};diagnostics={}
+    y=late.future_return.to_numpy(float)
+    for neg in grid:
+        for pos in grid:
+            state.update(negative_multiplier=neg,positive_multiplier=pos)
+            v,w=atoms(state,late,p_late,horizon)
+            q=summarize(v,w)["q"]
+            loss=date_mean(late,crps(y,v,w))
+            lower=date_mean(late,y<q[:,0]);upper=date_mean(late,y>q[:,2])
+            key=f"{neg}:{pos}"
+            scores[key]=loss
+            diagnostics[key]={"lower_miss":lower,"upper_miss":upper,"coverage90":1-lower-upper,
+                              "interval_width":date_mean(late,q[:,2]-q[:,0])}
+    best=min(scores.values())
+    # Among near-optimal proper scores, prefer the nominal tail balance.
+    # A hard cap prevents sacrificing sharpness purely for coverage.
+    acceptable=[k for k,v in scores.items() if v<=best*1.03+1e-6]
+    chosen=min(acceptable,key=lambda k:(abs(diagnostics[k]["lower_miss"]-.05)+abs(diagnostics[k]["upper_miss"]-.05),scores[k],k))
+    neg,pos=map(float,chosen.split(":"))
+    state.update(negative_multiplier=neg,positive_multiplier=pos)
+    state["calibration_coverage90"]=diagnostics[chosen]["coverage90"]
     return state,{"early_candidates":[{"mode":x["mode"],"recent":x["recent"],"score":float(s)} for s,x in candidates],
-                  "late_scale_scores":scores}
+                  "late_scale_scores":scores,"late_tail_calibration":diagnostics,"selected_tail_scale":chosen}
 
 def forecast(state,frame,p,horizon):
     v,w=atoms(state,frame,p,horizon)
