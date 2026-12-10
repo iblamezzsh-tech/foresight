@@ -84,11 +84,11 @@ def _legacy_panel(prices, events, horizon):
     return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + bar_cols + filing_cols + context_cols + fund_cols + macro_cols + seq_cols
 
 
-def panel(prices, events, horizon, *, world_version=2):
-    """New training uses V2; old saved bundles retain exact legacy semantics."""
+def panel(prices, events, horizon, *, world_version=3):
+    """New training uses V3; saved bundles retain versioned feature semantics."""
     frame,cols=_legacy_panel(prices,events,horizon)
     if world_version==1:return frame,cols
-    if world_version!=2:raise ValueError("Unknown world-state feature version")
+    if world_version not in (2,3):raise ValueError("Unknown world-state feature version")
     from .world_state import build
     _,context=split_context(prices)
     frame,new=build(frame,context,horizon)
@@ -102,6 +102,10 @@ def panel(prices, events, horizon, *, world_version=2):
     seq=[c for c in cols if c.startswith("seq_")]
     frame,actual=add_sequences(frame.drop(columns=seq))
     if seq!=actual:raise ValueError("Temporal feature schema changed")
+    if world_version==3:
+        from .world_state_v3 import build as build_v3
+        frame,extra=build_v3(frame,context,horizon)
+        new+=extra
     return frame,cols+new
 
 
@@ -123,6 +127,8 @@ def estimator(name):
 
 def select_features(frame, cols):
     """Fit a conservative missingness, constant and redundancy filter on train only."""
+    from .world_state_v3 import MARKER, select
+    if MARKER in cols:return select(frame,cols)
     keep=[]
     for col in cols:
         if col.startswith("seq_"): continue  # separate temporal experts own these

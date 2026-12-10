@@ -2,7 +2,11 @@ import unittest
 import numpy as np
 import pandas as pd
 from foresight.__main__ import demo
-from foresight.intelligence import panel
+from foresight.intelligence import panel as _panel
+
+def panel(*args,**kwargs):
+    kwargs.setdefault('world_version',2)
+    return _panel(*args,**kwargs)
 from foresight.world_state import COLUMNS, MARKER, STATES, contract, build, drift, drift_reference
 
 class WorldStateTests(unittest.TestCase):
