@@ -51,8 +51,8 @@ primary model schema. All experiments are research-only.
    Goal: reliable recorded feedback, drift-aware reviewed promotion.
 7. Reliability & Operations: diagnostics, CLI, tests, workflows, documentation.
    Goal: reproducible CPU-only runs, recovery, observability and integrity.
-8. Command Center (future): local user interface and reports. No interface
-   currently exists beyond CLI and JSON outputs.
+8. Command Center: read-only local user interface and reports over the existing
+   forecast, registry and prospective ledger artifacts. See [Command Center](command-center.md).
 
 Each stage requires passing functional and evidence gates appropriate to its
 purpose. No code-only change can certify actual future predictive skill.
