@@ -1,0 +1,28 @@
+name: Factor transfer research
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/factor_benchmark.py'
+      - '.github/workflows/factor-research.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python scripts/factor_benchmark.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factor-transfer-research
+          path: artifacts/factor-transfer.json
+          retention-days: 7

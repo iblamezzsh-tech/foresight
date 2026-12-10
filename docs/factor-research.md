@@ -1,0 +1,9 @@
+# Real predictive intelligence: factor-transfer experiment
+
+The candidate predicts the same target as the current production-research core: strictly positive adjusted close-to-close return three exchange sessions later. It separates the common market component and the conditional stock response. The conditional classifier sees actual market direction only during training; inference marginalizes hypothetical up/down market states using a separate market-direction probability. All stock inputs are trailing, including lagged beta residuals. It is a statistical decomposition, not causal identification.
+
+Fixed protocol: train on AAPL/MSFT/NVDA/AMZN/GOOGL/META with labels matured before January 2, 2024; choose a fixed candidate mixture on the same six stocks during 2024–2025, with labels matured before January 2, 2026; evaluate on 12 different selected NASDAQ survivors during 2026. The new symbols never influence the training fit or development selection. Common market history is shared, and 2026 was already examined on other stocks, so this is a transfer experiment, not fully fresh time evidence. The symbol set is a convenience sample, not a historical investable universe.
+
+Compare to neutral, historical, trailing-frequency, momentum, and a direct logistic model with the same inputs. Evaluate date-weighted Brier and log loss, AUC, balanced accuracy, and approximate multiplicity-adjusted date-block bootstrap intervals. The selected candidate can be neutral. Do not change selection after seeing holdout results or promote from this experiment alone. The original V0.9 prospective model and research-state remain untouched. No approved signals or trade execution. No paid data or external AI model.
+
+Run the dedicated workflow once or use python scripts/factor_benchmark.py. The JSON reports selected policy and scores of all fixed experts; results are diagnostic, not a guarantee.
