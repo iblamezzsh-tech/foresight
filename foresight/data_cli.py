@@ -52,6 +52,26 @@ def main(argv=None):
     ff.add_argument("dataset")
     ff.add_argument("--cutoff",required=True)
     ff.add_argument("--out",required=True)
+    ri=sub.add_parser("records-import")
+    ri.add_argument("--provider",required=True)
+    ri.add_argument("--file",required=True)
+    rq=sub.add_parser("records-asof")
+    rq.add_argument("--provider",required=True)
+    rq.add_argument("--cutoff",required=True)
+    rq.add_argument("--mode",choices=["observed","reconstructed"],default="observed")
+    rq.add_argument("--archive-cutoff")
+    rq.add_argument("--out",required=True)
+    fp=sub.add_parser("features")
+    fp.add_argument("--provider",required=True)
+    fp.add_argument("--instruments",nargs="+",required=True)
+    fp.add_argument("--macro-instruments",nargs="*",default=[])
+    fp.add_argument("--start",required=True)
+    fp.add_argument("--end",required=True)
+    fp.add_argument("--mode",choices=["observed","reconstructed"],default="observed")
+    fp.add_argument("--archive-cutoff")
+    fp.add_argument("--delay-minutes",type=int,default=60)
+    fp.add_argument("--out",required=True)
+    sub.add_parser("records-verify")
     sub.add_parser("health")
     sub.add_parser("verify")
     b = sub.add_parser("backup")
@@ -133,6 +153,29 @@ def main(argv=None):
             result.update(rows=len(f),export_sha=digest(data),evidence=evidence)
             atomic_write(args.out,data)
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
+        elif args.command in ("records-import","records-asof","records-verify","features"):
+            from .data_records import RecordStore
+            from .data_intelligence import canonical,digest
+            store=RecordStore(w)
+            if args.command=="records-import":
+                result=store.ingest(args.provider,Path(args.file).read_bytes())
+            elif args.command=="records-verify":
+                result=store.verify()
+            else:
+                if args.command=="records-asof":
+                    f=store.asof(args.provider,args.cutoff,mode=args.mode,archive_cutoff=args.archive_cutoff)
+                    result={"mode":args.mode,"cutoff":args.cutoff,"archive_cutoff":args.archive_cutoff,
+                            "rows":len(f),"source_certification":"not_independently_verified"}
+                else:
+                    from .data_features import feature_panel,quality_gate
+                    f,result=feature_panel(store,args.provider,args.instruments,args.start,args.end,
+                        mode=args.mode,archive_cutoff=args.archive_cutoff,delay_minutes=args.delay_minutes,
+                        macro_instruments=args.macro_instruments)
+                    result["quality_gate"]=quality_gate(f,result)
+                data=csv_bytes(f)
+                result["export_sha"]=digest(data)
+                atomic_write(args.out,data)
+                atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
         elif args.command == "health":
             result = w.health()
         elif args.command == "verify":
