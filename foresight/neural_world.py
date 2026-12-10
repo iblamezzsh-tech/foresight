@@ -91,6 +91,10 @@ def fit(frame):
         warnings.simplefilter("always",ConvergenceWarning)
         model.fit(x,y)
         fitted=ys.inverse_transform(model.predict(xs.transform(_features(cal,cols))))
+    from . import adaptive_world as adaptive
+    dynamic=adaptive.select(train,cols,OUTPUTS)
+    if dynamic is not None and (dynamic["mode"]!="reference" or dynamic["window"] is not None):
+        fitted=adaptive.predict(dynamic,cal)
     actual=cal[list(OUTPUTS)].to_numpy(float)
     residual=actual-fitted
     if not np.isfinite(residual).all():raise ValueError("Nonfinite world calibration")
@@ -101,9 +105,23 @@ def fit(frame):
     # weighted resampling bounds per-forecast work.
     rng=np.random.default_rng(42)
     ids=rng.choice(len(residual),size=512,replace=True,p=weight)
+    # Conditional residual sampling by origin volatility, with shrinkage to
+    # pooled residuals. Calibrated on a separate chronological block.
+    vol_cut=float(train.origin_scale.median())
+    pools={}
+    for name,mask in (("low",cal.origin_scale<=vol_cut),("high",cal.origin_scale>vol_cut)):
+        if cal.loc[mask,"date"].nunique()<40:continue
+        ix=np.flatnonzero(mask);w=weight[ix]/weight[ix].sum()
+        local=rng.choice(ix,size=256,replace=True,p=w)
+        pools[name]=np.concatenate([residual[local],residual[ids[:256]]])
+    ood=None
+    if dynamic is not None:
+        recalled=adaptive.recall(dynamic,cal)
+        ood=float(np.quantile([v["mean_distance"] for v in recalled],.95))
     from .hypothesis_lab import discover
     hypotheses=discover(train,boundary)
-    return {"hypotheses":hypotheses,"schema":SCHEMA,"model":model,"x_scaler":xs,"y_scaler":ys,
+    return {"adaptive":dynamic,"residual_pools":pools,"volatility_cut":vol_cut,"memory_distance95":ood,
+            "hypotheses":hypotheses,"schema":SCHEMA,"model":model,"x_scaler":xs,"y_scaler":ys,
             "features":cols,"residuals":residual[ids],"architecture":list(ARCH),
             "train_dates":int(train.date.nunique()),"calibration_dates":int(cal.date.nunique()),
             "train_label_end":train.label_end.max().date().isoformat(),
@@ -124,11 +142,24 @@ def predict(state,frame):
     x=_features(f,cols)
     with threadpool_limits(limits=1):
         means=state["y_scaler"].inverse_transform(state["model"].predict(state["x_scaler"].transform(x)))
+    from . import adaptive_world as adaptive
+    dynamic=state.get("adaptive")
+    recalled=[None]*len(f)
+    if dynamic is not None:
+        if dynamic["mode"]!="reference" or dynamic["window"] is not None:means=adaptive.predict(dynamic,f)
+        recalled=adaptive.recall(dynamic,f)
     from .hypothesis_lab import explain
     explanations=explain(state.get("hypotheses",[]),f)
     outputs=[]
     for i,(_,r) in enumerate(f.iterrows()):
-        samples=means[i]+state["residuals"]
+        regime="low" if r.origin_scale<=state.get("volatility_cut",float("inf")) else "high"
+        residual=state.get("residual_pools",{}).get(regime,state["residuals"])
+        memory=recalled[i]
+        ood=bool(memory is not None and state.get("memory_distance95") is not None and memory["mean_distance"]>state["memory_distance95"])
+        # Do not extrapolate a confident transition outside observed support.
+        # Mean shrinkage is deterministic and applied before all risk functionals.
+        mean=means[i] if not ood else .5*means[i]
+        samples=mean+residual
         # Cumulative log-return path shares a joint residual draw. Bound
         # numerical exponentiation, expose tails as empirical not guarantees.
         paths=np.expm1(np.clip(samples[:,:3]*r.origin_scale,-20,20))
@@ -138,6 +169,10 @@ def predict(state,frame):
         outputs.append({"symbol":r.symbol,"date":r.date,"p":float(p),
             "scenario":{"semantics":"observational_neural_transition_not_causal",
                         "hypotheses":explanations[(r.symbol,r.date)],
+                        "architecture":dynamic["mode"] if dynamic is not None else "reference",
+                        "training_window":dynamic["window"] if dynamic is not None else None,
+                        "residual_regime":regime if regime in state.get("residual_pools",{}) else "pooled",
+                        "out_of_distribution":ood,"memory":memory,
                         "samples":len(end),"return_path_quantiles":{"p05":q[0].tolist(),"p50":q[1].tolist(),"p95":q[2].tolist()},
                         "expected_return":float(end.mean()),"p_loss_3pct":float((end<=-.03).mean()),
                         "p_gain_3pct":float((end>=.03).mean()),
