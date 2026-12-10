@@ -84,3 +84,7 @@ The three-session primary research model now uses a development-gated multi-doma
 ## Predictive Intelligence V3
 
 Dynamic reservoir-state architecture selection, episodic memory, conditional uncertainty, pre-exposure falsification, and bounded continual-refit research with an optional ledger-driven agent. See [V3 protocol](docs/predictive-v3.md).
+
+## Multimodal signal discovery
+
+Development-only discovery and calibration across price, market context, macro, financial and timestamped information features; separately evaluated 1/3/5/10/20-session forecasts. See [discovery protocol](docs/signal-discovery.md). A failed gate preserves the incumbent.

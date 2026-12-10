@@ -1,0 +1,31 @@
+name: Real multimodal signal discovery
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'foresight/signal_discovery.py'
+      - 'scripts/discovery_benchmark.py'
+      - '.github/workflows/discovery.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m scripts.discovery_benchmark
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multimodal-discovery
+          path: artifacts/discovery/
+          if-no-files-found: ignore
+          retention-days: 14

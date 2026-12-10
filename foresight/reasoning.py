@@ -55,6 +55,7 @@ def attach(report):
         row["reasoning"]=analyze(row)
         row["reasoning"]["scenario_evidence"]={"scope":"market_panel_not_symbol_specific","identification":studies.get("identification","not_established"),"studies":studies.get("studies",{})}
         if "cognitive_core" in row:row["reasoning"]["active_cognition"]=row["cognitive_core"]
+        if "signal_discovery" in row:row["reasoning"]["signal_discovery"]=row["signal_discovery"]
         row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
         if "neural_world_scenarios" in row:
             sc=row["neural_world_scenarios"]

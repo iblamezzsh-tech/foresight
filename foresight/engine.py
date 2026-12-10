@@ -30,6 +30,7 @@ from .online import candidates as online_candidates, choose as choose_online, ex
 from .diagnostics import grouped_sensitivity
 from .temporal import fit_temporal
 from . import cognitive_core as cognition
+from . import signal_discovery as discovery
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -178,6 +179,16 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
         early_cal,_=cognition.apply(cognitive,early,early_cal,cal_pred)
         late_cal,_=cognition.apply(cognitive,late,late_cal,cal_pred)
         research_test=research.predict(shadow,prices,test,raw)
+    discovered=None;discovery_data=data
+    if horizon in discovery.HORIZONS:
+        # Use the same receipt-aware information adapter as existing expert.
+        if raw is None and research_dir is not None:raw,_=research.inputs(research_dir)
+        info_records=(raw or {}).get("information_v2",[])
+        discovery_data,discovery_cols=discovery.add_information(data,cols,info_records,observation_cutoff(data.date.max(),observed_before))
+        discovered=discovery.fit(discovery.align(discovery_data,train),discovery.align(discovery_data,early),
+            discovery.align(discovery_data,late),discovery_cols,horizon,early_cal,late_cal)
+        early_cal,_,_=discovery.apply(discovered,discovery.align(discovery_data,early),early_cal)
+        late_cal,_,_=discovery.apply(discovered,discovery.align(discovery_data,late),late_cal)
     unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
@@ -205,7 +216,11 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     expert_test,_=expert_predictions(bundle,test)
     static_test_p,_=probability(bundle,test)
     reference_p,spread,_,_=forecast_replay(bundle,data,test)
-    p,_=cognition.apply(cognitive,test,reference_p,research_test)
+    cognitive_p,_=cognition.apply(cognitive,test,reference_p,research_test)
+    p=cognitive_p;discovery_q=cognitive_p;discovery_good=np.zeros(len(test),bool)
+    if discovered is not None:
+        bundle["signal_discovery"]=discovered
+        p,discovery_q,discovery_good=discovery.apply(discovered,discovery.align(discovery_data,test),cognitive_p)
     joint=unified_forecast(unified,test,p,horizon)
     q,mean=joint["q"],joint["mean"]
     baseline=baseline_predictions(base_state,test)
@@ -300,10 +315,20 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
         report["model_id"]=bundle["model_id"]
         report["research"]=research.evaluate_matched(shadow,research_test,test,reference_p)
         report["research"]["input_hashes"]=hashes
-        report["cognitive_core"]={**cognitive,"holdout_integrated":evaluate(test.target,p),
+        report["cognitive_core"]={**cognitive,"holdout_integrated":evaluate(test.target,cognitive_p),
             "holdout_reference":evaluate(test.target,reference_p),
-            "holdout_paired_brier":paired_block_ci(test,p,reference_p,horizon),
+            "holdout_paired_brier":paired_block_ci(test,cognitive_p,reference_p,horizon),
             "holdout_scope":"evaluation_only_never_policy_selection"}
+    if discovered is not None:
+        report["signal_discovery"]={**discovery.manifest(discovered),"holdout_final":evaluate(test.target,p),
+            "holdout_incumbent":evaluate(test.target,cognitive_p),"holdout_candidate":evaluate(test.target,discovery_q),
+            "coverage":float(discovery_good.mean()),"paired_brier":paired_block_ci(test,p,cognitive_p,horizon),
+            "scope":"historical_holdout_not_policy_selection"}
+        bundle["model_id"]=hashlib.sha256(json.dumps({"primary":bundle["model_id"],
+            "discovery":discovery.manifest(discovered),"information_hash":(hashes or {}).get("information.jsonl"),
+            "information_input_sha256":fingerprint(discovery_data[[c for c in discovery_data if c.startswith("info_")]]) if any(c.startswith("info_") for c in discovery_data) else None},
+            sort_keys=True,allow_nan=False).encode()).hexdigest()[:24]
+        report["model_id"]=bundle["model_id"]
     if not registry:
         report["evidence"]["passed"]=False
         report["evidence"]["reason"]="unregistered_experiment"
@@ -319,7 +344,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     if "research_shadow" in bundle:
         keys=data.loc[data.date==data.date.max(),["symbol","date"]]
         live_pred=research.predict(shadow,prices,keys,raw,cut)
-    report.update(forecast_panel(bundle,data,live_pred))
+    report.update(forecast_panel(bundle,data,live_pred,discovery_data))
     report["observation_cutoff"]=cut.isoformat()
     report["receipt_evidence"]={"features":"observed_auxiliary_only" if pit_contract else "historical_vendor_bars","target":"legacy_adjusted_close","online_replay":"historical_label_maturity_not_receipt_certified"}
     if "research_shadow" in bundle:research.attach(report,shadow,live_pred)
@@ -327,7 +352,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     from .lifecycle import annotate
     return annotate(attach_reasoning(report))
 
-def forecast_panel(bundle,data,research_pred=None):
+def forecast_panel(bundle,data,research_pred=None,discovery_data=None):
     latest_date=data.date.max()
     latest=data.loc[data.date==latest_date].dropna(subset=["ret60","vol20"])
     if latest.empty:
@@ -336,6 +361,10 @@ def forecast_panel(bundle,data,research_pred=None):
         raise ValueError("Cannot forecast before model calibration labels mature")
     reference_p,spread,online_weights,matured=forecast_replay(bundle,data,latest)
     p,cognitive_details=cognition.apply(bundle.get("cognitive_core"),latest,reference_p,research_pred or {})
+    signal_details=[None]*len(latest)
+    if "signal_discovery" in bundle:
+        signal_rows=discovery.align(discovery_data if discovery_data is not None else data,latest)
+        p,signal_details=discovery.details(bundle["signal_discovery"],signal_rows,p)
     world=(research_pred or {}).get("neural_world")
     world_ood={(s,d):bool(v.get("out_of_distribution")) for s,d,v in zip(world.symbol,world.date,world.scenario)} if world is not None and "scenario" in world else {}
     joint=unified_forecast(bundle["unified"],latest,p,bundle["horizon"])
@@ -397,6 +426,7 @@ def forecast_panel(bundle,data,research_pred=None):
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
         if cognitive_details[i] is not None:out[-1]["cognitive_core"]=cognitive_details[i]
+        if signal_details[i] is not None:out[-1]["signal_discovery"]=signal_details[i]
     from .causal_research import study
     scenarios=study(data,latest_date,bundle["horizon"])
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,"scenario_research":scenarios,
@@ -435,8 +465,13 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
             shadow=bundle["research_shadow"]
             keys=data.loc[data.date==data.date.max(),["symbol","date"]]
             pred=research.predict(shadow,prices,keys,raw,cut)
+        discovery_data=data
+        if "signal_discovery" in bundle:
+            if raw is None and research_dir is not None:raw,_=research.inputs(research_dir)
+            discovery_data,_=discovery.add_information(data,cols,(raw or {}).get("information_v2",[]),cut)
         report={"version":bundle["version"],"model_id":bundle["model_id"],
-                "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data,pred)}
+                "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data,pred,discovery_data)}
+        if "signal_discovery" in bundle:report["signal_discovery"]=discovery.manifest(bundle["signal_discovery"])
         if "cognitive_core" in bundle:report["cognitive_core"]=bundle["cognitive_core"]
         report["observation_cutoff"]=cut.isoformat()
         report["receipt_evidence"]={"features":"observed_auxiliary_only" if pit_manifest is not None else "historical_vendor_bars","target":"legacy_adjusted_close","online_replay":"historical_label_maturity_not_receipt_certified"}
