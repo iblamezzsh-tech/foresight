@@ -33,15 +33,15 @@ class OperationsTests(unittest.TestCase):
 
     def test_incident_lifecycle_restart_unknown_and_reopen(self):
         a=self.store.record(self.state())
-        self.assertEqual(a["open_count"],1)
+        self.assertEqual(a["open_count"],2)
         self.assertEqual(a["events"][0]["transition"],"opened")
         reopened=Store(self.root/"operations.db",{"test":1})
         b=reopened.record(self.state(1))
         self.assertEqual(b["incidents"][0]["occurrences"],2)
         unknown=self.state(2)
         unknown["forecast"]=None
-        self.assertEqual(reopened.record(unknown)["open_count"],1)
-        c=reopened.record(self.state(3,"2026-12-03"))
+        self.assertEqual(reopened.record(unknown)["open_count"],2)
+        c=reopened.record(self.state(3,"2026-12-01"))
         self.assertEqual(c["open_count"],0)
         self.assertEqual(c["events"][0]["transition"],"resolved")
         d=reopened.record(self.state(4))
@@ -77,6 +77,12 @@ class OperationsTests(unittest.TestCase):
         state=snapshot(cycle_path=p,completed="2026-12-03",now=NOW)
         self.assertIsNone(state["forecast"])
         self.assertEqual(checks(state)["operations.cycle"]["outcome"],"fail")
+        ops=self.store.record(state)
+        self.assertTrue(any(v["key"]=="source:operations.cycle" for v in ops["incidents"]))
+        p.write_text(json.dumps(event)+"\n")
+        recovered=snapshot(cycle_path=p,completed="2026-12-01",now=NOW+timedelta(seconds=1))
+        ops=self.store.record(recovered)
+        self.assertFalse(any(v["key"]=="source:operations.cycle" for v in ops["incidents"]))
 
     def test_cohort_probability_mismatch(self):
         from foresight.ledger import SCHEMA

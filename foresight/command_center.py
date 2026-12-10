@@ -318,13 +318,18 @@ def snapshot(report_path=None, registry=None, ledger=None, model_id=None, comple
                 completed = latest_completed(now).date().isoformat()
         except (ValueError, RuntimeError, ImportError, OSError):
             completed = None
+        origin_status = ("unknown" if completed is None else "older" if data["forecast_as_of"] < completed else "future" if data["forecast_as_of"] > completed else "current")
+        if origin_status == "older":
+            alerts.append("Forecast origin precedes the latest completed session.")
+        elif origin_status == "future":
+            alerts.append("Forecast origin is later than the latest completed session.")
         if completed is not None and latest_target <= completed:
             alerts.append("Forecast target has matured; this is historical output, not a current signal.")
         if data.get("excluded_stale_symbols"):
             alerts.append("Engine excluded stale symbols; inspect coverage.")
         result["forecast"] = {"model_id": selected, "version": data.get("version"),
             "as_of": data["forecast_as_of"], "horizon": data["horizon_sessions"],
-            "observation_cutoff": cutoff, "clock_status": clock_status,
+            "observation_cutoff": cutoff, "clock_status": clock_status, "origin_status": origin_status,
             "target_status": ("unknown" if completed is None else "matured" if latest_target <= completed else "not_yet_matured"),
             "total": len(data["forecasts"]),
             "abstentions": sum(row["status"] == "abstain" for row in data["forecasts"]),

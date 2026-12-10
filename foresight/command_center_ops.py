@@ -57,6 +57,10 @@ def checks(state):
     clock = f.get("clock_status")
     put("forecast.clock", "unknown" if not f else "pass" if clock == "recorded" else "fail",
         "critical", clock, "Inspect observation cutoff; do not use future or missing timestamps.")
+    origin = f.get("origin_status")
+    put("forecast.origin", "unknown" if origin not in ("current","older","future") else
+        "pass" if origin == "current" else "fail", "critical" if origin == "future" else "warning", origin,
+        "Verify report origin against the latest completed exchange session.")
     target = f.get("target_status")
     put("forecast.target", "unknown" if target not in ("matured", "not_yet_matured") else
         "fail" if target == "matured" else "pass", "warning", target,
@@ -71,7 +75,9 @@ def checks(state):
         "fail" if c["matured_unsettled"] else "pass", "warning",
         c["matured_unsettled"] if c else None, "Inspect existing settlement audit; use the native settlement process.")
     cohort = ledger.get("cohort")
-    put("contract.recorded_cohort", "unknown" if not cohort or cohort["recorded"] == 0 else
+    claimed_recorded = (state.get("cycle") or {}).get("status") == "recorded" and bool(f)
+    put("contract.recorded_cohort", "unknown" if not cohort else
+        ("fail" if claimed_recorded else "unknown") if cohort["recorded"] == 0 else
         "fail" if cohort["missing"] or cohort["unexpected"] or cohort["mismatched"] else "pass",
         "critical", cohort, "Reconcile report against immutable ledger; never backfill an incomplete cohort.")
     cycle = state.get("cycle")
@@ -143,7 +149,7 @@ class Store:
                 raise ValueError("Out-of-order monitoring sample")
             db.execute("INSERT INTO samples(at,detail) VALUES (?,?)",(at,encode(summary(state,checkset))))
             for key, check in checkset.items():
-                scoped = ("source:" if key.startswith("source.") else model+":")+key
+                scoped = ("source:" if key.startswith("source.") or key == "operations.cycle" else model+":")+key
                 old = db.execute("SELECT * FROM incidents WHERE key=?",(scoped,)).fetchone()
                 detail = encode(check)
                 transition = None
