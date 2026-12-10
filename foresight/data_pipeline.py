@@ -67,7 +67,7 @@ def sync(w,jobs,force=False):
     return {"complete":all(x["status"]!="failed" for x in results),"jobs":results}
 
 
-def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hours=24,research_dir=None):
+def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hours=24,research_dir=None,pit_config=None):
     """Use observed snapshots in frozen inference; never promote or settle."""
     from .core import read_prices, read_events
     from .engine import predict_saved
@@ -90,7 +90,9 @@ def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hou
         raise ValueError("Not all market symbols have the latest completed session")
     events=read_events([input_data(name,"events") for name in event_datasets])
     events=events.loc[events.available_on<=day] if not events.empty else events
-    report=predict_saved(load(registry,model_id),prices,events,day.date().isoformat(),research_dir,observed_before=cutoff)
+    if pit_config is not None:
+        pit_config={**pit_config,"warehouse":str(w.path)}
+    report=predict_saved(load(registry,model_id),prices,events,day.date().isoformat(),research_dir,observed_before=cutoff,pit_config=pit_config)
     report["data_intelligence"]={"cutoff":utc(cutoff),"inputs":manifests,
         "evidence":"observed_snapshots_only; historical row-wise PIT not certified"}
     # Existing model semantics remain intact, but the wrapper must not imply

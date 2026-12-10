@@ -51,6 +51,20 @@ def cycle(config):
             raise ValueError("Partial existing primary cohort; do not backfill")
         return {"status":"already_recorded","origin":day}
     w=Warehouse(config["warehouse"])
+    maintenance=None
+    if config.get("maintenance"):
+        from .data_operations import maintain
+        maintenance=maintain(w,config["maintenance"])
+        if not maintenance["complete"]:
+            return {"status":"maintenance_incomplete","origin":day,"maintenance":maintenance}
+    information=None
+    if config.get("information_capture"):
+        from .information_capture import collect,export
+        ic=config["information_capture"]
+        information=collect(ic["db"],ic["universe"],yahoo=ic.get("yahoo",False),sec=ic.get("sec",False))
+        if not config.get("research_dir"):raise ValueError("Information capture requires research_dir")
+        end=pd.Timestamp.now(tz="UTC")
+        export(ic["db"],Path(config["research_dir"])/"information.jsonl",end-pd.Timedelta(days=7),end)
     collection=sync(w,plan_for_day(config["jobs"],day))
     if not collection["complete"]:
         return {"status":"collection_failed","origin":day,"collection":collection}
@@ -58,7 +72,7 @@ def cycle(config):
     if not origin_window_open(latest,pd.Timestamp(cutoff)):
         return {"status":"window_closed_after_collection","origin":day}
     result=forecast(w,config["registry"],config["model_id"],config["price_dataset"],
-        config.get("event_datasets",[]),cutoff,config.get("max_age_hours",24),config.get("research_dir"))
+        config.get("event_datasets",[]),cutoff,config.get("max_age_hours",24),config.get("research_dir"),config.get("pit_config"))
     if result["forecast_as_of"]!=day:
         raise ValueError("Forecast origin changed")
     # Settle on the identical observed price snapshot used by forecast().
@@ -73,15 +87,22 @@ def cycle(config):
     # by one ledger transaction. No primary probability is modified.
     stats=record(ledger,result,bundle)
     return {"status":"recorded","origin":day,"collection":collection,"settlement":settlement,
+            "maintenance":maintenance,"information_capture":information,
             "ledger":stats,"bandit":result["bandit"],"forecast":result}
 
 def run(config,cycles=1,poll_seconds=900):
     if not isinstance(cycles,int) or not 1<=cycles<=96 or not 60<=poll_seconds<=3600:
         raise ValueError("Require 1..96 cycles and 60..3600 seconds between cycles")
+    failures=0
     for i in range(cycles):
-        result=cycle(config)
+        try:
+            result=cycle(config)
+            failures=0 if result["status"] in {"recorded","already_recorded","outside_origin_window"} else failures+1
+        except Exception as exc:
+            failures+=1
+            result={"status":"cycle_failed","error_type":type(exc).__name__,"consecutive_failures":failures}
         yield result
-        if i+1<cycles:time.sleep(poll_seconds)
+        if i+1<cycles:time.sleep(min(3600,poll_seconds*2**min(failures,4)))
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog="foresight autonomous")

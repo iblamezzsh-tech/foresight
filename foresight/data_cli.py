@@ -111,6 +111,7 @@ def main(argv=None):
     fc.add_argument("--events",nargs="*",default=[])
     fc.add_argument("--cutoff",required=True)
     fc.add_argument("--research-dir")
+    fc.add_argument("--pit-config")
     fc.add_argument("--max-age-hours",type=float,default=24)
     r = sub.add_parser("reconcile")
     r.add_argument("--left", required=True)
@@ -240,7 +241,7 @@ def main(argv=None):
         elif args.command == "forecast":
             from .data_pipeline import forecast
             result = forecast(w,args.registry,args.model_id,args.prices,args.events,
-                              args.cutoff,args.max_age_hours,args.research_dir)
+                              args.cutoff,args.max_age_hours,args.research_dir,json.loads(Path(args.pit_config).read_text()) if args.pit_config else None)
         else:
             result = reconcile_prices(args.left,args.right,args.tolerance)
         print(json.dumps(result,indent=2,allow_nan=False))

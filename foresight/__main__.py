@@ -78,6 +78,8 @@ def main():
     r.add_argument("--holdout-start")
     r.add_argument("--horizons", nargs="+", type=int)
     r.add_argument("--research-dir",help="Optional local shadow expert inputs")
+    r.add_argument("--pit-config",help="Observed-time Data V3 configuration JSON")
+    r.add_argument("--observed-before")
     f = subs.add_parser("forecast")
     f.add_argument("--model-id", required=True)
     f.add_argument("--registry", default="artifacts/registry")
@@ -87,6 +89,7 @@ def main():
     f.add_argument("--observed-before",help="Timezone-aware forecast information cutoff")
     f.add_argument("--ledger")
     f.add_argument("--research-dir",help="Optional current shadow expert inputs")
+    f.add_argument("--pit-config",help="Frozen Data V3 configuration JSON")
     e = subs.add_parser("settle")
     e.add_argument("--prices", required=True)
     e.add_argument("--ledger", required=True)
@@ -170,7 +173,7 @@ def main():
             print(json.dumps(rollback(args.registry, args.horizon), indent=2))
         elif args.command == "forecast":
             bundle = load(args.registry, args.model_id)
-            report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of, args.research_dir, observed_before=args.observed_before)
+            report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of, args.research_dir, observed_before=args.observed_before,pit_config=json.loads(Path(args.pit_config).read_text()) if args.pit_config else None)
             report["created_at"] = datetime.now(timezone.utc).isoformat()
             if args.ledger:
                 report["ledger"] = record(args.ledger, report, bundle)
@@ -179,7 +182,7 @@ def main():
             prices, events = read_prices(args.prices), read_events(args.events)
             horizons = list(dict.fromkeys(args.horizons or [args.horizon]))
             for horizon in horizons:
-                report = run_prediction(prices, events, horizon, args.registry, args.as_of, args.holdout_start, args.research_dir)
+                report = run_prediction(prices, events, horizon, args.registry, args.as_of, args.holdout_start, args.research_dir, args.observed_before, json.loads(Path(args.pit_config).read_text()) if args.pit_config else None)
                 report["created_at"] = datetime.now(timezone.utc).isoformat()
                 print(json.dumps(report, indent=2, allow_nan=False))
                 if args.journal:

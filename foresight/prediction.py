@@ -240,7 +240,7 @@ def fingerprint(frame):
     return hashlib.sha256(values.astype("<u8", copy=False).tobytes()).hexdigest()
 
 
-def run_prediction(prices, events=None, horizon=3, registry=None, as_of=None, holdout_start=None, research_dir=None):
+def run_prediction(prices, events=None, horizon=3, registry=None, as_of=None, holdout_start=None, research_dir=None,observed_before=None,pit_config=None):
     from .engine import run
     with threadpool_limits(limits=1):
-        return run(prices, events, horizon, registry, as_of, holdout_start, research_dir)
+        return run(prices, events, horizon, registry, as_of, holdout_start, research_dir, observed_before, pit_config)

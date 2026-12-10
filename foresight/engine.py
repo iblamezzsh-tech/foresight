@@ -107,14 +107,20 @@ def gate(test,p,base,horizon,calibrated):
                     for n in base))
     return passed,score,scores,intervals
 
-def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None,observed_before=None):
+def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None,observed_before=None,pit_config=None):
     if not isinstance(horizon,int) or not 1<=horizon<=30:
         raise ValueError("Horizon must be an integer from 1 to 30 sessions")
     prices,events=normalize(prices,events,as_of)
     targets,context=split_context(prices)
     data,cols=panel(prices,events,horizon)
+    pit_contract=pit_manifest=None
+    if pit_config is not None:
+        from .pit_bridge import augment,coverage
+        data,cols,pit_contract,pit_manifest=augment(data,cols,pit_config,observed_before)
     eligible=data.loc[context_complete(data,cols)].dropna(subset=["ret60","vol20","target","label_end","future_return"])
     train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
+    if pit_contract is not None and any(coverage(part)<.8 for part in (train,cal,test)):
+        raise ValueError("PIT research requires 80% complete price-feature coverage in each partition")
     recipes,weights,regimes,inner_scores,audit,stack,stack_audit=select_nested(train,cols)
     models=fit_family(train,cols,recipes)
     early,late=calibration_parts(cal)
@@ -156,6 +162,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "calibrated_until":cal.label_end.max().date().isoformat(),
             "holdout_start":test_start.date().isoformat(),
             "holdout_end":test.label_end.max().date().isoformat()}
+    if pit_contract is not None:
+        bundle["pit_contract"]=pit_contract
+        bundle["pit_training_lineage"]=pit_manifest["source_rows_sha256"]
     from .intelligence import expert_predictions
     expert_test,_=expert_predictions(bundle,test)
     static_test_p,_=probability(bundle,test)
@@ -186,6 +195,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     bundle["implementation_sha256"]=implementation()
     bundle["model_id"]=hashlib.sha256(json.dumps({
         "implementation_sha256":bundle["implementation_sha256"],
+        "pit_contract":pit_contract,"pit_lineage":bundle.get("pit_training_lineage"),
         "version":VERSION,"horizon":horizon,"prices":bundle["prices_sha256"],
         "events":bundle["events_sha256"],"recipes":recipes,"features":cols,
         "world_state_contract":bundle["world_state_contract"]["sha256"],
@@ -239,6 +249,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
                         "Survivorship and vendor revisions require a point-in-time licensed dataset.",
                         "Source coverage, revisions, and current universe are not independently certified.",
                         "Repeated external holdout access cannot be prevented."]}
+    if pit_contract is not None:
+        report["pit_data"]={"contract":pit_contract,"manifest":pit_manifest,
+                            "coverage":{k:coverage(v) for k,v in (("train",train),("calibration",cal),("test",test))}}
     from . import research_hub as research
     report["research"]=research.catalog("three_session_only" if horizon!=3 else "research_not_requested")
     if research_dir is not None and horizon==3:
@@ -340,7 +353,7 @@ def forecast_panel(bundle,data):
             **({"world_state":world_report} if world_report is not None else {}),
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
-def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observed_before=None):
+def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observed_before=None,pit_config=None):
     with threadpool_limits(limits=1):
         prices,events=normalize(prices,events,as_of)
         targets,context=split_context(prices)
@@ -350,6 +363,15 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
         if version==3 and bundle.get("world_state_contract",{}).get("sha256")!=world_v3_contract()["sha256"]:
             raise ValueError("World-state contract mismatch; retain original model environment")
         data,cols=panel(prices,events,bundle["horizon"],world_version=version)
+        pit_manifest=None
+        if "pit_contract" in bundle:
+            if pit_config is None:raise ValueError("Frozen model requires PIT warehouse configuration")
+            from .pit_bridge import augment,coverage
+            data,cols,_,pit_manifest=augment(data,cols,pit_config,observed_before,bundle["pit_contract"])
+            if coverage(data.loc[data.date==data.date.max()])!=1.:
+                raise ValueError("Current PIT coverage is incomplete")
+        elif pit_config is not None:
+            raise ValueError("Frozen model was not trained with PIT inputs")
         if bundle["version"]!=VERSION:
             raise ValueError("Registered model uses a different engine version; retain its original environment")
         if cols!=bundle["features"]:
@@ -359,6 +381,7 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
         from .clock import observation_cutoff
         cut=observation_cutoff(report["forecast_as_of"],observed_before)
         report["observation_cutoff"]=cut.isoformat()
+        if pit_manifest is not None:report["pit_data"]={"contract":bundle["pit_contract"],"manifest":pit_manifest}
         from . import research_hub as research
         report["research"]=research.catalog("no_registered_shadow_models")
         if "research_shadow" in bundle:
