@@ -7,7 +7,6 @@ Historical adjusted bars are exploratory, not point-in-time proof.
 import math
 import numpy as np
 import pandas as pd
-from scipy.special import expit,logit
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import Ridge,LogisticRegression
@@ -112,6 +111,11 @@ def _prob(candidate,name,frame):
         raw=candidate["calibrator"].predict_proba(raw.reshape(-1,1))[:,1]
     return clipped(raw)
 
+def _available(candidate,rows):
+    cols=candidate.get('cols',candidate.get('local',[])+candidate.get('market',[]))
+    if not cols or not set(cols).issubset(rows):return np.zeros(len(rows),bool)
+    return _x(rows,cols).notna().mean(axis=1).to_numpy()>=.8
+
 def _blend(q,ref,w):
     return clipped((1-w)*np.asarray(ref,float)+w*np.asarray(q,float))
 
@@ -151,7 +155,7 @@ def fit(train,early,late,early_ref,late_ref,late_baselines,horizon=3):
             candidates[name]=cand
             q=_prob(cand,name,select)
             for blend in BLENDS:
-                p=_blend(q,ref,blend)
+                p=_blend(q,ref,np.where(_available(cand,select),blend,0.))
                 brier=float(np.sum(w*(p-y)**2))
                 ll=weighted_loss(y,p,w)
                 scores[(name,blend)]=(brier,ll)
@@ -159,7 +163,7 @@ def fit(train,early,late,early_ref,late_ref,late_baselines,horizon=3):
         selected=min(scores,key=lambda k:(scores[k][0]+.1*scores[k][1]+.0002*k[1],k))
         name,blend=selected
         q=_prob(candidates[name],name,late)
-    p=_blend(q,late_ref,blend)
+    p=_blend(q,late_ref,np.where(_available(candidates[name],late),blend,0.))
     refs={"incumbent":np.asarray(late_ref,float),"neutral":np.full(len(late),.5)}
     refs.update({k:np.asarray(v,float) for k,v in late_baselines.items() if k!="neutral"})
     y=late.target.to_numpy();w=date_weights(late)
@@ -194,11 +198,9 @@ def apply(state,rows,incumbent):
     q=ref.copy();available=np.zeros(len(rows),bool)
     if "model" in state:
         model=state["model"]
-        cols=model.get("cols",model.get("local",[])+model.get("market",[]))
-        if cols and set(cols).issubset(rows):
-            available=_x(rows,cols).notna().mean(axis=1).to_numpy()>=.8
-            if available.any():
-                with threadpool_limits(limits=1):q[available]=_prob(model,state["selected"],rows.loc[available])
+        available=_available(model,rows)
+        if available.any():
+            with threadpool_limits(limits=1):q[available]=_prob(model,state["selected"],rows.loc[available])
     weight=np.where(available,state["blend"],0.)
     p=_blend(q,ref,weight)
     detail=[{"schema":SCHEMA,"policy":state["policy"],"reason":state["reason"],"incumbent_p":float(r),
@@ -214,7 +216,8 @@ def validate(row,state):
     r=d["incumbent_p"];q=d["candidate_p"] if d["available"] else r
     if not all(math.isfinite(v) and 0<=v<=1 for v in (r,q)):raise ValueError("Invalid signal probability")
     w=state["blend"] if d["available"] else 0.
-    if state["policy"]=="learned_signal" and not state["audit"].get("passed"):raise ValueError("Ungated signal")
+    if state["policy"]=="learned_signal" and (not state["audit"].get("passed") or state["blend"] not in BLENDS):raise ValueError("Ungated signal")
+    if state["policy"]=="incumbent" and state["blend"]!=0.:raise ValueError("Invalid incumbent weight")
     if d["effective_weight"]!=w or not math.isclose(float(_blend(q,r,w)),row["p_up"],abs_tol=1e-12):
         raise ValueError("Signal contribution mismatch")
     return r

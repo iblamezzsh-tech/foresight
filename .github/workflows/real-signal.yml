@@ -1,0 +1,29 @@
+name: Stage 1 real predictive signal benchmark
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'foresight/signal_engine.py'
+      - 'scripts/real_signal_benchmark.py'
+      - '.github/workflows/real-signal.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m scripts.real_signal_benchmark
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-predictive-signal-evidence
+          path: artifacts/real-signal/
+          if-no-files-found: ignore
+          retention-days: 14
