@@ -74,6 +74,8 @@ def main(argv=None):
     fp.add_argument("--mode",choices=["observed","reconstructed"],default="observed")
     fp.add_argument("--archive-cutoff")
     fp.add_argument("--delay-minutes",type=int,default=60)
+    fp.add_argument("--price-policy",choices=["conservative","raw_total_return"],default="conservative")
+    fp.add_argument("--providers",help="JSON mapping of feature domains to provider IDs")
     fp.add_argument("--out",required=True)
     rc=sub.add_parser("records-compare")
     for flag in ("left","right","cutoff","out"):
@@ -86,6 +88,14 @@ def main(argv=None):
     rc.add_argument("--end")
     rc.add_argument("--rtol",type=float,default=.005)
     rc.add_argument("--atol",type=float,default=0)
+    rc.add_argument("--expected-keys",help="CSV instrument_id,effective_on for explicit coverage")
+    mo=sub.add_parser("data-monitor")
+    mo.add_argument("--plan")
+    ma=sub.add_parser("maintain")
+    ma.add_argument("--plan",required=True)
+    ma.add_argument("--cycles",type=int,default=1)
+    ma.add_argument("--interval-seconds",type=float,default=300)
+    ma.add_argument("--force",action="store_true")
     sub.add_parser("records-verify")
     sub.add_parser("health")
     sub.add_parser("verify")
@@ -168,6 +178,17 @@ def main(argv=None):
             result.update(rows=len(f),export_sha=digest(data),evidence=evidence)
             atomic_write(args.out,data)
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
+        elif args.command in ("maintain","data-monitor"):
+            from .data_operations import monitor,run_cycles
+            plan=json.loads(Path(args.plan).read_text()) if args.plan else None
+            if args.command=="data-monitor":
+                result=monitor(w,plan)
+            else:
+                for result in run_cycles(w,plan,cycles=args.cycles,interval_seconds=args.interval_seconds,force=args.force):
+                    print(json.dumps(result,indent=2,allow_nan=False),flush=True)
+                if not result["complete"]:
+                    p.exit(1,"Data maintenance incomplete\n")
+                return
         elif args.command=="capture-market":
             from .data_capture import capture_market
             result=capture_market(w,json.loads(Path(args.mapping).read_text()),start=args.start,end=args.end)
@@ -186,14 +207,18 @@ def main(argv=None):
                             "rows":len(f),"source_certification":"not_independently_verified"}
                 elif args.command=="records-compare":
                     from .data_quality import compare
+                    expected=None
+                    if args.expected_keys:
+                        expected=pd.read_csv(args.expected_keys,dtype=str,keep_default_na=False)[["instrument_id","effective_on"]].values.tolist()
                     f,result=compare(store,args.left,args.right,args.cutoff,kind=args.kind,metric=args.metric,
                         mode=args.mode,archive_cutoff=args.archive_cutoff,start=args.start,end=args.end,
-                        rtol=args.rtol,atol=args.atol)
+                        rtol=args.rtol,atol=args.atol,expected_keys=expected)
                 else:
                     from .data_features import feature_panel,quality_gate
                     f,result=feature_panel(store,args.provider,args.instruments,args.start,args.end,
                         mode=args.mode,archive_cutoff=args.archive_cutoff,delay_minutes=args.delay_minutes,
-                        macro_instruments=args.macro_instruments)
+                        macro_instruments=args.macro_instruments,price_policy=args.price_policy,
+                        providers=json.loads(Path(args.providers).read_text()) if args.providers else None)
                     result["quality_gate"]=quality_gate(f,result)
                 data=csv_bytes(f)
                 result["export_sha"]=digest(data)
