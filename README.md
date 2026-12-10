@@ -54,3 +54,7 @@ Current engine **0.9.0**: ordered lag models (linear and small independently tra
 
 ## Unified research integration
 See [project architecture and optional research inputs](docs/project-architecture.md). Six candidates run alongside the primary engine with zero decision weight. No predictive edge is established.
+
+## Data Intelligence V1
+
+A separate local snapshot warehouse, source adapters, integrity checks and observed-time exports are available via `python -m foresight data --help`. See [Data Intelligence](docs/data-intelligence.md) for contracts, examples, and explicit evidence limitations. Frozen V0.9 feature semantics remain unchanged.
