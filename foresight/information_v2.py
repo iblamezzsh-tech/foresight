@@ -24,8 +24,10 @@ from sklearn.preprocessing import StandardScaler
 from .stacking import date_weights
 from .information_graph import GRAPH_COLUMNS, build as build_graph, latest_versions
 from . import information_semantics as semantics, information_evidence as evidence, information_memory as memory
+from . import information_sentiment as sentiment
 
-VERSION = "information-v2.6"
+VERSION = "information-v2.7"
+MEMORY_VERSION = "information-v2.6"
 LEGACY_VERSION = "information-v2.5"
 NAME = "information_v2"
 MAX_BYTES = 32 * 1024 * 1024
@@ -74,6 +76,8 @@ LEGACY_COLUMNS = tuple(COLUMNS)
 COLUMNS += list(memory.COLUMNS)
 # Old surprise features may use an estimate published after the first story.
 # New fitted models use only the strict first-release features instead.
+MEMORY_MODEL_COLUMNS=tuple(c for c in COLUMNS if not c.startswith(("surprise_","known_")))
+COLUMNS += list(sentiment.COLUMNS)
 MODEL_COLUMNS=[c for c in COLUMNS if not c.startswith(("surprise_","known_"))]
 
 def stamp(value):
@@ -169,7 +173,9 @@ def parse(record):
     related = record.get("related_symbols", [])
     if not isinstance(related,list) or len(related)>32 or any(not isinstance(s,str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{0,31}",s) for s in related):
         raise ValueError("Invalid related symbols")
+    annotation=sentiment.parse_annotation(record["sentiment"]) if "sentiment" in record else None
     return dict(symbol=symbol, source=source, source_group=group, event_id=event,
+                sentiment=annotation,
                 publisher=publisher, document_key=document_key, related_symbols=tuple(sorted(set(related))),
                 id=ident, url=url, published=published, observed=observed,
                 text=text, kind=kind, facts=tuple(sorted(facts)))
@@ -296,7 +302,7 @@ def evidence_summary(rows, cutoff, history=None):
         f["ratio_known_"+k] = int(bool(ratios[k]))
         f["ratio_"+k] = float(np.mean(ratios[k])) if ratios[k] else 0.
     historical=memory.summarize(active,rows if history is None else history,cutoff)
-    return {**f, **graph, **semantic, **audited, **historical, "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
+    return {**f, **graph, **semantic, **audited, **historical, **sentiment.summarize(active,cutoff), "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
 
 def panel(records, keys):
     """Join on symbol and exchange close, never a future observed snapshot."""
@@ -370,9 +376,9 @@ def fit_base(frame):
             "latent":latent,"variant":"joint","nonlinear":nonlinear}
 
 def predict_variants(state, frame):
-    if state["version"] not in (VERSION,LEGACY_VERSION):
+    if state["version"] not in (VERSION,MEMORY_VERSION,LEGACY_VERSION):
         raise ValueError("Unsupported information model version")
-    columns=list(LEGACY_COLUMNS) if state["version"]==LEGACY_VERSION else MODEL_COLUMNS
+    columns=list(LEGACY_COLUMNS) if state["version"]==LEGACY_VERSION else list(MEMORY_MODEL_COLUMNS) if state["version"]==MEMORY_VERSION else MODEL_COLUMNS
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
     numeric=csr_matrix(state["scaler"].transform(frame[columns]))
     text=hstack([state["word"].transform(texts),state["char"].transform(texts)],format="csr")

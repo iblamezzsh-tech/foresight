@@ -1,0 +1,34 @@
+name: Information sentiment real-data research
+on:
+  push:
+    branches: [information-intelligence-v26]
+    paths:
+      - 'foresight/information_sentiment.py'
+      - '.github/workflows/information-sentiment-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - name: Download pinned noncommercial research corpus
+        run: |
+          mkdir -p data/information-research
+          curl --fail --location --retry 2 --max-time 120 --output data/information-research/phrasebank.zip 'https://huggingface.co/datasets/takala/financial_phrasebank/resolve/170cd2fc2ae7f3dcb51653b4f008c39c906cdac9/data/FinancialPhraseBank-v1.0.zip'
+          echo '0e1a06c4900fdae46091d031068601e3773ba067c7cecb5b0da1dcba5ce989a6  data/information-research/phrasebank.zip' | sha256sum -c -
+      - name: Train and evaluate on real expert-labeled financial sentences
+        run: python -m foresight.information_sentiment --archive data/information-research/phrasebank.zip --model data/information-research/model.npz --report data/information-research/report.json --noncommercial-research
+      - uses: actions/upload-artifact@v4
+        with:
+          name: financial-sentiment-noncommercial-research
+          path: |
+            data/information-research/model.npz
+            data/information-research/report.json
+          retention-days: 7

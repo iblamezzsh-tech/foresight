@@ -145,11 +145,15 @@ def verify(path):
             counts["coverage_rows"]+=1
     return {**counts,"status":"archive_integrity_checked","source_certification":"not_independently_verified"}
 
-def export(path, destination, start, end):
+def export(path, destination, start, end, sentiment_model=None):
     start, end = info.stamp(start).isoformat(), info.stamp(end).isoformat()
     if start >= end:
         raise ValueError("Invalid export interval")
     verify(path)
+    model=None
+    if sentiment_model is not None:
+        from .information_sentiment import load
+        model=load(sentiment_model)
     dest = Path(destination)
     if dest.resolve() == Path(path).resolve():
         raise ValueError("Export must not overwrite archive")
@@ -163,6 +167,12 @@ def export(path, destination, start, end):
             for (payload,) in db.execute(
                 "SELECT payload FROM documents WHERE observed_at>=? AND observed_at<=? "
                 "ORDER BY observed_at,symbol,source,provider_id,revision",(start,end)):
+                if model is not None:
+                    from .information_sentiment import annotate
+                    row=json.loads(payload)
+                    row["sentiment"]=annotate(model,row["text"])
+                    info.parse(row)
+                    payload=canonical(row)
                 line = (payload+"\n").encode()
                 count += 1
                 size += len(line)
@@ -333,6 +343,7 @@ def main():
     e=sub.add_parser("export")
     e.add_argument("--db",required=True);e.add_argument("--out",required=True)
     e.add_argument("--start",required=True);e.add_argument("--end",required=True)
+    e.add_argument("--sentiment-model",type=Path)
     args=p.parse_args()
     if args.command=="collect":
         if not (args.sec or args.yahoo):
@@ -341,7 +352,7 @@ def main():
     elif args.command=="verify":
         result=verify(args.db)
     else:
-        result={"records":export(args.db,args.out,args.start,args.end)}
+        result={"records":export(args.db,args.out,args.start,args.end,args.sentiment_model)}
     print(json.dumps(result,indent=2,allow_nan=False))
 
 if __name__=="__main__":
