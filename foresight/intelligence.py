@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -68,10 +69,38 @@ def estimator(name):
     raise ValueError(f"Unknown recipe {name}")
 
 
-def fit_one(name, frame, cols):
+def select_features(frame, cols):
+    """Fit a conservative missingness, constant and redundancy filter on train only."""
+    keep=[]
+    for col in cols:
+        x=frame[col]
+        if x.notna().mean()<.1 or x.nunique(dropna=True)<2:
+            continue
+        redundant=False
+        for previous in keep:
+            common=x.notna() & frame[previous].notna()
+            if common.sum()<50:
+                continue
+            corr=x.loc[common].corr(frame.loc[common,previous])
+            if np.isfinite(corr) and abs(corr)>.995:
+                redundant=True
+                break
+        if not redundant:
+            keep.append(col)
+    if not keep:
+        raise ValueError("No informative training features")
+    return keep
+
+
+def selected_features(model):
+    return list(model.named_steps["columntransformer"].transformers_[0][2])
+
+
+def fit_one(name, frame, cols, selected=None):
     if len(frame)<50 or frame.target.nunique()!=2:
         raise ValueError("Insufficient mature training rows/classes")
-    model = estimator(name)
+    selected=select_features(frame,cols) if selected is None else selected
+    model=make_pipeline(ColumnTransformer([('selected','passthrough',selected)],remainder='drop'),estimator(name))
     return model.fit(frame[cols], frame.target.astype(int))
 
 
@@ -87,8 +116,9 @@ def tune(frame, cols):
     # Inner folds select one recipe per family; never see outer validation.
     scores = {r: [] for r in RECIPES}
     for tr, val in folds(frame, count=2):
+        selected_cols=select_features(tr,cols)
         for recipe in RECIPES:
-            model = fit_one(recipe, tr, cols)
+            model = fit_one(recipe, tr, cols, selected_cols)
             p = clipped(model.predict_proba(val[cols])[:,1])
             # Equal-date weighting, preserving cross-sectional clustering.
             loss = -np.where(val.target.to_numpy()==1, np.log(p), np.log1p(-p))
@@ -99,7 +129,8 @@ def tune(frame, cols):
 
 
 def fit_family(frame, cols, selected):
-    return {f:fit_one(r,frame,cols) for f,r in selected.items()}
+    selected_cols=select_features(frame,cols)
+    return {f:fit_one(r,frame,cols,selected_cols) for f,r in selected.items()}
 
 
 def raw_predictions(fitted, frame, cols):
@@ -142,7 +173,7 @@ def select_nested(frame, cols):
         audit.append({"train_label_end": train.label_end.max().date().isoformat(),
                       "validation_start": valid.date.min().date().isoformat(),
                       "validation_end": valid.date.max().date().isoformat(),
-                      "recipes":selected})
+                      "recipes":selected,"features":selected_features(next(iter(fit.values())))})
     oof=pd.concat(rows,ignore_index=True)
     weights, regimes=learn_weights(oof)
     final, scores=tune(frame,cols)

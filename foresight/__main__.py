@@ -11,7 +11,7 @@ from .prediction import run_prediction
 from .sessions import sessions
 from .registry import load
 from .engine import predict_saved
-from .ledger import record, settle, compare, promote, rollback
+from .ledger import record, settle, compare, promote, rollback, monitor
 from .sources import market, news, save_csv, sec
 
 
@@ -80,6 +80,10 @@ def main():
     b = subs.add_parser("rollback")
     b.add_argument("--registry", default="artifacts/registry")
     b.add_argument("--horizon", required=True, type=int)
+    mon = subs.add_parser("monitor")
+    mon.add_argument("--ledger", required=True)
+    mon.add_argument("--model-id", required=True)
+    mon.add_argument("--window", type=int, default=60)
     args = parser.parse_args()
     try:
         if args.command == "demo":
@@ -91,6 +95,8 @@ def main():
             save_csv(sec(args.symbol, args.cik), args.out)
         elif args.command == "news":
             save_csv(news(args.symbol, args.start, args.end), args.out)
+        elif args.command == "monitor":
+            print(json.dumps(monitor(args.ledger,args.model_id,args.window),indent=2,allow_nan=False))
         elif args.command == "settle":
             print(json.dumps(settle(args.ledger, read_prices(args.prices)), indent=2))
         elif args.command in ("compare", "promote"):

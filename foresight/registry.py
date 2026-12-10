@@ -31,6 +31,7 @@ def register(root,bundle,report):
                   bundle["holdout_start"]<=m["holdout_end"] for m in previous)
     if not fresh:
         bundle["historical_evidence"]=False
+        report.setdefault('evidence',{}).update(passed=False,reason='reused_holdout')
     # Atomic directory rename keeps partial files out of the registry.
     temp=Path(tempfile.mkdtemp(prefix=".staging-",dir=root))
     try:
@@ -61,6 +62,11 @@ def load(root,model_id):
     if digest(artifact)!=manifest["artifact_sha256"]:
         raise ValueError("Model artifact checksum mismatch")
     bundle=joblib.load(artifact)
+    if "environment" in bundle:
+        import numpy, pandas, sklearn
+        installed={"sklearn":sklearn.__version__,"numpy":numpy.__version__,"pandas":pandas.__version__}
+        if bundle["environment"]!=installed:
+            raise ValueError("Model runtime dependency versions differ; use the original environment")
     if bundle["model_id"]!=model_id:
         raise ValueError("Model identity mismatch")
     return bundle

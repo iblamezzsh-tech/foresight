@@ -106,7 +106,9 @@ def compare(path,champion,challenger,start,end):
     db=connect(path)
     try:
         frames=[]
+        expected_counts=[]
         for mid in (champion,challenger):
+            expected_counts.append(db.execute("SELECT COUNT(*) FROM forecasts WHERE model_id=? AND origin BETWEEN ? AND ? AND target<=?",(mid,start,end,end)).fetchone()[0])
             frames.append(pd.read_sql_query("""SELECT symbol,origin,target,horizon,p,actual_return
                FROM forecasts JOIN outcomes USING(model_id,symbol,origin,horizon)
                WHERE model_id=? AND origin BETWEEN ? AND ? AND target<=?""",
@@ -125,7 +127,7 @@ def compare(path,champion,challenger,start,end):
     a=evaluate(paired.target,old); b=evaluate(paired.target,new)
     ci=paired_block_ci(paired,new,old,horizon)
     # Require equal evaluated coverage, enough time blocks and lower proper scores.
-    coverage=len(paired)==len(left)==len(right)
+    coverage=len(paired)==len(left)==len(right)==expected_counts[0]==expected_counts[1]
     passed=bool(coverage and paired.date.nunique()>=max(100,8*horizon)
                 and ci["ci95"] is not None and ci["ci95"][1]<0
                 and b["log_loss"]<a["log_loss"] and b["brier"]<a["brier"])
@@ -159,12 +161,13 @@ def promote(registry,ledger,champion,challenger,start,end):
     if pd.Timestamp(start).date().isoformat()<=max(old["holdout_end"],new["holdout_end"]):
         raise ValueError("Review window overlaps historical evaluation")
     review=compare(ledger,champion,challenger,start,end)
-    if not review["passed"]:
-        return review
-    state["history"].append(champion)
-    state["active"]=challenger; state["review_end"]=review["end"]; state["review"]=review
+    state["review_end"]=pd.Timestamp(end).date().isoformat()
+    state["review"]=review
+    if review["passed"]:
+        state["history"].append(champion)
+        state["active"]=challenger
     atomic_json(path,state)
-    return {"active":challenger,**review}
+    return {"active":state["active"],**review}
 
 def rollback(registry,horizon):
     path=Path(registry)/f"champion-{horizon}.json"
@@ -177,3 +180,29 @@ def rollback(registry,horizon):
     # Never rewind the consumed review window.
     atomic_json(path,state)
     return {"active":prior,"review_end":state["review_end"]}
+
+def monitor(path,model_id,window=60):
+    """Monitor matured prospective loss, not unobserved outcomes."""
+    if window<20:
+        raise ValueError("Monitoring window must be at least 20 sessions")
+    db=connect(path)
+    try:
+        frame=pd.read_sql_query("""SELECT origin,p,actual_return FROM forecasts
+           JOIN outcomes USING(model_id,symbol,origin,horizon) WHERE model_id=?
+           ORDER BY origin""",db,params=(model_id,))
+        pending=db.execute("""SELECT COUNT(*) FROM forecasts f
+            LEFT JOIN outcomes o USING(model_id,symbol,origin,horizon)
+            WHERE f.model_id=? AND o.model_id IS NULL AND f.target<=?""",
+            (model_id,latest_completed().date().isoformat())).fetchone()[0]
+    finally:
+        db.close()
+    dates=sorted(frame.origin.unique())
+    if len(dates)<2*window:
+        return {"dates":len(dates),"unsettled_matured":pending,"status":"insufficient_prospective_history"}
+    earlier=frame[frame.origin.isin(dates[-2*window:-window])]
+    recent=frame[frame.origin.isin(dates[-window:])]
+    def score(x): return evaluate((x.actual_return>0).astype(int),x.p.to_numpy())
+    a,b=score(earlier),score(recent)
+    return {"dates":len(dates),"previous":a,"recent":b,"unsettled_matured":pending,
+            "status":"review_required" if pending or b["brier"]>a["brier"]+.03 or abs(b["mean_probability"]-b["positive_frequency"])>.1 else "no_threshold_alert",
+            "warning":"Heuristic monitoring, not proof of concept drift; no automatic promotion."}

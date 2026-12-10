@@ -16,13 +16,15 @@ from threadpoolctl import threadpool_limits
 
 from .prediction import before, dates_of, evaluate, reliability, paired_block_ci, fingerprint, VERSION
 from .sessions import validate_sessions, latest_completed, target_session
-from .intelligence import panel, select_nested, fit_family, raw_predictions, combine, fit_calibrator, probability
+from .intelligence import panel, select_nested, fit_family, raw_predictions, combine, fit_calibrator, probability, selected_features
 from .distribution import fit_distribution, predict_distribution, distribution_metrics
 from .diagnostics import reference_profile, support, sensitivity, drift_report
 
 def normalize(prices, events, as_of):
     p=prices.copy()
     p["date"]=pd.to_datetime(p.date)
+    if p.symbol.isna().any() or p.date.isna().any():
+        raise ValueError("Missing symbol or session date")
     p["symbol"]=p.symbol.astype(str).str.strip().str.upper()
     for col in ("close","volume"):
         p[col]=pd.to_numeric(p[col],errors="raise")
@@ -102,6 +104,10 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None):
             "return_models":return_models,"interval_padding":padding,
             "profile":reference_profile(train,cols),
             "event_features":bool(events is not None and not events.empty),
+            "training_universe":sorted(train.symbol.unique()),
+            "data_universe":sorted(prices.symbol.unique()),
+            "selected_features":selected_features(next(iter(models.values()))),
+            "environment":{"sklearn":sklearn.__version__,"numpy":np.__version__,"pandas":pd.__version__},
             "trained_until":train.label_end.max().date().isoformat(),
             "calibrated_until":cal.label_end.max().date().isoformat(),
             "holdout_start":test_start.date().isoformat(),
@@ -137,7 +143,9 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None):
             "metrics":{"model":score,"baseline":scores["historical"],"baselines":scores},
             "selection":{"weights":weights,"regime_weights":regimes,"recipes":recipes,
                          "inner_log_loss":inner_scores,"outer_folds":audit,
-                         "selection_end":train.date.max().date().isoformat()},
+                         "selection_end":train.date.max().date().isoformat(),
+                         "selected_features":bundle["selected_features"],
+                         "feature_stability":{col:sum(col in fold["features"] for fold in audit)/len(audit) for col in cols}},
             "calibration":{"historical":{"calibration_start":cal_start.date().isoformat(),
                           "calibration_rows":len(cal),"calibration_method":"sigmoid" if calibrator is not None else "identity_fallback"},
                            "holdout_reliability":reliability(test.target,p)},
@@ -178,7 +186,10 @@ def forecast_panel(bundle,data):
     q,mean=predict_distribution(bundle,latest)
     end=target_session(latest_date,bundle["horizon"]).date().isoformat()
     stale=latest_date<latest_completed()
-    drift=drift_report(bundle["profile"],latest)
+    recent_dates=dates_of(data)[-20:]
+    recent=data.loc[data.date.isin(recent_dates)].dropna(subset=["ret60","vol20"])
+    drift=drift_report(bundle["profile"],recent)
+    changed_universe=set(latest.symbol)!=set(bundle.get("data_universe",latest.symbol))
     out=[]
     for i,(_,row) in enumerate(latest.iterrows()):
         reasons=[]
@@ -186,6 +197,8 @@ def forecast_panel(bundle,data):
         if not bundle["distribution_evidence"]: reasons.append("distribution_not_validated")
         if bundle["synthetic"]: reasons.append("synthetic_training")
         if stale: reasons.append("stale_or_historical_input")
+        if changed_universe: reasons.append("changed_cross_section_universe")
+        if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
         s=support(bundle["profile"],row)
@@ -200,7 +213,7 @@ def forecast_panel(bundle,data):
                     "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]),
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
-            "drift":drift,"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
+            "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
 def predict_saved(bundle,prices,events=None,as_of=None):
     with threadpool_limits(limits=1):

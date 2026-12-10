@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from foresight.__main__ import demo
-from foresight.intelligence import panel, weight_from_loss
+from foresight.intelligence import panel, weight_from_loss, select_features
 from foresight.sessions import validate_sessions, target_session, sessions
 from foresight.distribution import distribution_metrics
 from foresight.engine import normalize
@@ -35,6 +35,11 @@ class EngineTests(unittest.TestCase):
         first=a[a.symbol=="DEMO_A"].reset_index(drop=True)
         self.assertAlmostEqual(first.future_return.iloc[0],first.close.iloc[7]/first.close.iloc[0]-1)
         self.assertTrue(first.future_return.tail(7).isna().all())
+
+    def test_feature_filter(self):
+        frame=pd.DataFrame({"signal":np.arange(100.),"copy":np.arange(100.)*2,
+                            "constant":1.,"missing":np.nan})
+        self.assertEqual(select_features(frame,list(frame.columns)),["signal"])
 
     def test_weights_bounded(self):
         w=weight_from_loss({"a":0.1,"b":0.9,"c":2.})
