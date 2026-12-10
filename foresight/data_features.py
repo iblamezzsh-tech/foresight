@@ -25,13 +25,27 @@ def _latest(f):
     return {k:g.iloc[-1] for k,g in f.sort_values("effective_on").groupby("metric")}
 
 
-def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive_cutoff=None,
-                  delay_minutes=60,macro_instruments=(),max_macro_age_days=120,max_financial_age_days=150):
+def feature_panel(store,provider,instruments,start,end,**kwargs):
+    """Read one SQLite snapshot for the complete feature export."""
+    from contextlib import closing
+    with closing(store.w.connect()) as db:
+        db.execute("BEGIN")
+        # Establish the read snapshot before any downstream queries.
+        db.execute("SELECT COUNT(*) FROM record_batches").fetchone()
+        return _feature_panel(store,provider,instruments,start,end,_connection=db,**kwargs)
+
+
+def _feature_panel(store,provider,instruments,start,end,*,mode="observed",archive_cutoff=None,
+                  delay_minutes=60,macro_instruments=(),max_macro_age_days=120,max_financial_age_days=150,
+                  price_policy="conservative",_connection=None):
     """One causal feature row per explicit active instrument/session.
     No labels, no fabricated coverage, no automatic promotion.
     Close values must be vendor-consistent; corporate actions in the return
     window block price features unless a separate adjustment policy is proven.
     """
+    if price_policy not in {"conservative","raw_total_return"}:
+        raise ValueError("Unknown price policy")
+    from .data_actions import total_returns,summarize
     ids=sorted(set(identifier(x) for x in instruments))
     macro=sorted(set(identifier(x) for x in macro_instruments))
     if not ids or len(ids)>100 or len(macro)>30 or set(ids)&set(macro):
@@ -43,28 +57,32 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
     cal=mcal.get_calendar("NASDAQ")
     history=cal.valid_days(start_date=pd.Timestamp(start)-pd.Timedelta(days=130),end_date=end)
     history=[d.date().isoformat() for d in history]
+    positions={day:i for i,day in enumerate(history)}
     rows=[]; reasons={}; batch_ids=set(); record_hashes=set()
     def count(k): reasons[k]=reasons.get(k,0)+1
     for day,cutoff in times:
-        pos=history.index(day)
+        pos=positions[day]
         window=history[max(0,pos-60):pos+1]
-        kwargs={"mode":mode,"archive_cutoff":archive_cutoff}
+        kwargs={"mode":mode,"archive_cutoff":archive_cutoff,"_connection":_connection}
         membership=store.asof(provider,cutoff,kind="membership",instruments=ids,**kwargs)
         prices=store.asof(provider,cutoff,kind="price",start=window[0],end=day,instruments=ids,**kwargs)
         actions=store.asof(provider,cutoff,kind="action",start=window[0],end=day,instruments=ids,**kwargs)
         financial=store.asof(provider,cutoff,kind="financial",instruments=ids,**kwargs)
         mf=store.asof(provider,cutoff,kind="macro",instruments=macro,**kwargs) if macro else pd.DataFrame()
-        for f in (membership,prices,actions,financial,mf):
+        coverage=store.asof(provider,cutoff,kind="coverage",start=window[0],end=day,instruments=ids,**kwargs) if price_policy=="raw_total_return" else pd.DataFrame()
+        for f in (membership,prices,actions,financial,mf,coverage):
             if not f.empty:
                 batch_ids.update(f.batch_id)
                 record_hashes.update(f.row_sha)
+        groups=[{k:g for k,g in frame.groupby("instrument_id",sort=False)} if not frame.empty else {} for frame in (membership,prices,actions,financial,mf,coverage)]
+        members,price_groups,action_groups,fin_groups,macro_groups,coverage_groups=groups
         for instrument in ids:
-            member=membership.loc[membership.instrument_id==instrument]
+            member=members.get(instrument,membership.iloc[:0])
             if member.empty: count("membership_unknown");continue
             if member.sort_values("effective_on").iloc[-1].value!=1: count("inactive");continue
-            p=prices.loc[(prices.instrument_id==instrument)&(prices.metric=="close")]
+            observed=price_groups.get(instrument,prices.iloc[:0])
+            p=observed.loc[observed.metric=="close"]
             values=p.set_index("effective_on").value.reindex(window).astype(float)
-            observed=prices.loc[prices.instrument_id==instrument]
             bar=observed.pivot(index="effective_on",columns="metric",values="value")
             bar_error=False
             if {"open","high","low","close"}.issubset(bar.columns):
@@ -72,27 +90,32 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
                 bar_error=bool(((complete.low>complete[["open","close"]].min(axis=1)) |
                     (complete.high<complete[["open","close"]].max(axis=1)) |
                     (complete.low>complete.high)).any())
-            active_actions=actions.loc[actions.instrument_id==instrument]
-            status="ok"
+            active_actions=action_groups.get(instrument,actions.iloc[:0])
+            status="ok"; adjusted=None
             if len(window)<61 or values.isna().any():
                 status="missing_price_window"
             elif bar_error:
                 status="inconsistent_ohlc"
+            elif price_policy=="raw_total_return":
+                adjusted,status=total_returns(values,active_actions,coverage_groups.get(instrument,coverage.iloc[:0]))
             elif not active_actions.empty:
                 status="corporate_action_review_required"
             elif (values.pct_change(fill_method=None).abs()>.5).any():
                 status="large_move_review_required"
             row={"date":day,"instrument_id":instrument,"cutoff":cutoff,"price_status":status}
             if status=="ok":
-                for lag in (1,3,5,20,60):
-                    row["ret"+str(lag)]=float(values.iloc[-1]/values.iloc[-1-lag]-1)
-                row["vol20"]=float(values.pct_change(fill_method=None).tail(20).std())
+                if adjusted is not None:
+                    row.update(summarize(adjusted))
+                else:
+                    for lag in (1,3,5,20,60):
+                        row["ret"+str(lag)]=float(values.iloc[-1]/values.iloc[-1-lag]-1)
+                    row["vol20"]=float(values.pct_change(fill_method=None).tail(20).std())
             else:
                 count(status)
                 for key in ("ret1","ret3","ret5","ret20","ret60","vol20"):row[key]=np.nan
             # Current fiscal period only; never combine different periods or
             # source accession IDs in derived ratios.
-            f=financial.loc[financial.instrument_id==instrument]
+            f=fin_groups.get(instrument,financial.iloc[:0])
             if not f.empty:
                 period=f.effective_on.max()
                 same=f.loc[f.effective_on==period]
@@ -112,13 +135,13 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
                             if 75<=(fiscal_end-fiscal_start).days<=105:
                                 row["financial_margin"]=float(profit.value/rev.value)
             for mid in macro:
-                m=mf.loc[mf.instrument_id==mid] if not mf.empty else mf
+                m=macro_groups.get(mid,mf.iloc[:0])
                 for metric,record in _latest(m).items():
                     age=(pd.Timestamp(day)-pd.Timestamp(record.effective_on)).days
                     row["macro:"+mid+":"+metric]=float(record.value) if age<=max_macro_age_days and pd.notna(record.value) else np.nan
             rows.append(row)
     frame=pd.DataFrame(rows) if rows else pd.DataFrame(columns=["date","instrument_id","cutoff","price_status","ret1","ret3","ret5","ret20","ret60","vol20"])
-    report={"schema":2,"provider":provider,"mode":mode,"archive_cutoff":archive_cutoff,
+    report={"schema":3,"price_policy":price_policy,"provider":provider,"mode":mode,"archive_cutoff":archive_cutoff,
             "start":start,"end":end,"delay_minutes":delay_minutes,"instruments":ids,
             "macro_instruments":macro,"max_macro_age_days":max_macro_age_days,
             "max_financial_age_days":max_financial_age_days,"rows":len(frame),

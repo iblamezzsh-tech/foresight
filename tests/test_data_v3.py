@@ -1,0 +1,88 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+import numpy as np
+
+from foresight.data_actions import total_returns,summarize
+from foresight.data_intelligence import Warehouse,utc,csv_bytes
+from foresight.data_records import RecordStore,COLUMNS
+from foresight.data_quality import compare
+
+T="2024-07-05T22:00:00Z"
+def rec(day,at,value,metric="close",kind="price",unit="USD",rev=0):
+    return ["ID",kind,metric,day,at,at,rev,value,unit,"source"]
+def batch(rows):return csv_bytes(pd.DataFrame(rows,columns=COLUMNS))
+
+class V3Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.w=Warehouse(Path(self.temp.name)/"w.db")
+        self.store=RecordStore(self.w)
+
+    def test_split_dividend_and_missing_coverage(self):
+        dates=["2024-07-02","2024-07-03","2024-07-05"]
+        close=pd.Series([100.,50.,49.],index=dates)
+        acts=pd.DataFrame([[dates[1],"split_ratio",2.],[dates[2],"cash_dividend",1.]],
+                          columns=["effective_on","metric","value"])
+        cov=pd.DataFrame([(d,m,1.) for d in dates for m in ("raw_close","corporate_actions")],
+                         columns=["effective_on","metric","value"])
+        ret,status=total_returns(close,acts,cov)
+        self.assertEqual(status,"ok")
+        np.testing.assert_allclose(ret,[0.,0.])
+        self.assertEqual(total_returns(close,acts,cov.iloc[:-1])[1],"action_coverage_unknown")
+        acts.loc[len(acts)]=[dates[1],"cash_dividend",1.]
+        self.assertEqual(total_returns(close,acts,cov)[1],"ambiguous_same_day_action")
+
+    def test_batch_revision_order_and_atomicity(self):
+        a=rec("2024-07-03","2024-07-03T18:00:00Z",100)
+        b=rec("2024-07-03","2024-07-05T20:00:00Z",101,rev=1)
+        with patch("foresight.data_records.utc",side_effect=lambda v=None:utc(T if v is None else v)):
+            self.assertEqual(self.store.ingest("vendor",batch([b,a]))["added"],2)
+            c=rec("2024-07-03","2024-07-03T18:00:00Z",103,rev=2)
+            with self.assertRaisesRegex(ValueError,"Revision order"):
+                self.store.ingest("vendor",batch([c]))
+        self.assertEqual(self.store.asof("vendor",T).value.tolist(),[101.])
+        self.assertEqual(self.store.verify()["records"],2)
+
+    def test_expected_scope_detects_both_missing(self):
+        a=rec("2024-07-03","2024-07-03T18:00:00Z",100)
+        b=list(a);b[-1]="other"
+        with patch("foresight.data_records.utc",side_effect=lambda v=None:utc(T if v is None else v)):
+            self.store.ingest("a",batch([a]))
+            self.store.ingest("b",batch([b]))
+        _,report=compare(self.store,"a","b",T,expected_keys=[["ID","2024-07-03"],["ID","2024-07-05"]])
+        self.assertEqual(report["counts"]["missing_both_providers"],1)
+        self.assertEqual(report["coverage"],.5)
+        self.assertFalse(report["passed"])
+
+    def test_selected_receipt_tamper_detected(self):
+        a=rec("2024-07-03","2024-07-03T18:00:00Z",100)
+        with patch("foresight.data_records.utc",side_effect=lambda v=None:utc(T if v is None else v)):
+            self.store.ingest("a",batch([a]))
+        with self.w.connect() as db:
+            db.execute("UPDATE data_records SET received_at=?",(utc("2024-07-03T18:00:00Z"),))
+        with self.assertRaisesRegex(ValueError,"receipt lineage"):
+            self.store.asof("a",T)
+
+    def test_feature_total_return_integration(self):
+        from foresight.data_features import feature_panel
+        import pandas_market_calendars as mcal
+        sched=mcal.get_calendar("NASDAQ").schedule("2024-03-01","2024-07-03")
+        rows=[]
+        for i,(day,r) in enumerate(sched.iterrows()):
+            d=day.date().isoformat();at=r.market_close.isoformat()
+            rows.append(rec(d,at,100 if i<50 else 50))
+            for metric in ("raw_close","corporate_actions"):
+                rows.append(rec(d,at,1,metric,"coverage","boolean"))
+            if i==50: rows.append(rec(d,at,2,"split_ratio","action","ratio"))
+        rows.append(rec("2024-03-01","2024-02-29T20:00:00Z",1,"active","membership","boolean"))
+        with patch("foresight.data_records.utc",side_effect=lambda v=None:utc(T if v is None else v)):
+            self.store.ingest("vendor",batch(rows))
+        f,r=feature_panel(self.store,"vendor",["ID"],"2024-07-03","2024-07-03",mode="reconstructed",archive_cutoff=T,price_policy="raw_total_return")
+        self.assertEqual(f.price_status.tolist(),["ok"])
+        self.assertAlmostEqual(f.ret60.iloc[0],0)
+        self.assertFalse(r["model_eligible"])
