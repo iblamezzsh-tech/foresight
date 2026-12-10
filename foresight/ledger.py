@@ -107,9 +107,23 @@ def record(path,report,bundle):
                 if target!=f["target_session"] or f["as_of"]!=latest:
                     raise ValueError("Invalid forecast horizon or origin")
                 entries=[(bundle["model_id"],f["p_up"],f["status"],"model")]
+                cognitive_row=f
+                if "signal_discovery" in bundle:
+                    from .signal_discovery import validate as validate_discovery,manifest as discovery_manifest
+                    incumbent=validate_discovery(f,bundle["signal_discovery"])
+                    cognitive_row={**f,"p_up":incumbent}
+                    entries.append((bundle["model_id"]+":policy:pre_discovery_v1",incumbent,"research","research"))
+                    q=f["signal_discovery"]["candidate_p"]
+                    if q is not None:entries.append((bundle["model_id"]+":policy:discovery_candidate_v1",q,"research","research"))
+                    key=(bundle["model_id"],latest,"signal_discovery_v1")
+                    detail=json.dumps(discovery_manifest(bundle["signal_discovery"]),sort_keys=True,allow_nan=False)
+                    action=bundle["signal_discovery"]["policy"]
+                    prev=db.execute("SELECT action,details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",key).fetchone()
+                    if prev is not None and prev!=(action,detail):raise ValueError("Attempted discovery policy revision")
+                    if prev is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,action,detail))
                 if "cognitive_core" in bundle:
                     from .cognitive_core import validate as validate_cognition
-                    ref=validate_cognition(f,bundle["cognitive_core"])
+                    ref=validate_cognition(cognitive_row,bundle["cognitive_core"])
                     entries.append((bundle["model_id"]+":policy:reference_core_v1",ref,"research","research"))
                     detail=json.dumps(bundle["cognitive_core"],sort_keys=True,allow_nan=False)
                     key=(bundle["model_id"],latest,"cognitive_core_v1")

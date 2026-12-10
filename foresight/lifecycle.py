@@ -7,15 +7,25 @@ from .expert_catalog import NAMES, shadow_value
 
 def contributions(row):
     d=row.get("cognitive_core")
-    ref=float(d["reference_p"] if d else row["p_up"])
+    signal=row.get("signal_discovery")
+    incumbent=float(signal["incumbent_p"] if signal else row["p_up"])
+    sw=float(signal["effective_weight"] if signal else 0.)
+    if not math.isfinite(sw) or not 0<=sw<=1:raise ValueError("Invalid discovery weight")
+    ref=float(d["reference_p"] if d else incumbent)
     weights=d["effective_weights"] if d else {"reference":1.}
     parts=[]
     for name in ("reference",*NAMES):
         p=ref if name=="reference" else shadow_value(row,name)
-        w=float(weights.get(name,0.))
+        w=(1-sw)*float(weights.get(name,0.))
         if not math.isfinite(w) or w<0 or (w>0 and p is None):raise ValueError("Invalid contribution")
         parts.append({"expert":name,"available":p is not None,"p_up":p,"primary_weight":w,
                       "weighted_probability":w*p if p is not None else 0.})
+    if signal is not None:
+        q=signal["candidate_p"]
+        if sw>0 and q is None:raise ValueError("Missing discovery source")
+        if q is not None and (not math.isfinite(q) or not 0<=q<=1):raise ValueError("Invalid discovery source")
+        parts.append({"expert":"signal_discovery","available":q is not None,"p_up":q,"primary_weight":sw,
+                      "weighted_probability":sw*q if q is not None else 0.})
     if set(weights)-{"reference",*NAMES} or not math.isclose(sum(x["primary_weight"] for x in parts),1.,abs_tol=1e-9):
         raise ValueError("Invalid contribution weights")
     if not math.isclose(sum(x["weighted_probability"] for x in parts),row["p_up"],abs_tol=2e-6):

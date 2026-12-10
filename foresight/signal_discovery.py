@@ -236,3 +236,33 @@ def experiment(frame,cols,horizon,holdout_start,calibration_start):
         "paired_candidate":{k:paired_block_ci(test,q,v,horizon,alpha=.05/(len(refs)*len(HORIZONS))) for k,v in refs.items()},
         "paired_final":{k:paired_block_ci(test,p,v,horizon,alpha=.05/(len(refs)*len(HORIZONS))) for k,v in refs.items()},
         "scope":"historical_exploratory_not_prospective"}
+
+def align(frame,rows):
+    extra=[c for c in frame if c.startswith("info_")]
+    if not extra:return rows
+    return rows.merge(frame[["symbol","date",*extra]],on=["symbol","date"],how="left",validate="one_to_one",sort=False)
+
+def details(state,rows,reference):
+    p,q,good=apply(state,rows,reference)
+    return p,[{"schema":1,"policy":state["policy"],"reason":state["reason"],
+        "incumbent_p":float(r),"candidate_p":float(v) if a else None,
+        "effective_weight":float(state["blend"]) if a else 0.,"available":bool(a)}
+        for r,v,a in zip(clipped(reference),q,good)]
+
+def validate(row,state):
+    import math
+    d=row["signal_discovery"]
+    if d["schema"]!=1 or d["policy"]!=state["policy"] or d["reason"]!=state["reason"]:
+        raise ValueError("Invalid discovery provenance")
+    if state["policy"]=="learned_signal" and (not state["audit"].get("passed") or state["blend"] not in BLENDS):
+        raise ValueError("Ungated discovery")
+    if state["policy"] not in ("reference","learned_signal") or (state["policy"]=="reference" and state["blend"]!=0.):
+        raise ValueError("Invalid discovery policy")
+    r=d["incumbent_p"];q=d["candidate_p"]
+    if d["available"]!=(q is not None):raise ValueError("Invalid candidate availability")
+    if not math.isfinite(r) or not 0<=r<=1 or (q is not None and (not math.isfinite(q) or not 0<=q<=1)):
+        raise ValueError("Invalid candidate probability")
+    w=state["blend"] if q is not None else 0.
+    if d["effective_weight"]!=w or not math.isclose(float(clipped(r+w*((q if q is not None else r)-r))),row["p_up"],abs_tol=1e-12):
+        raise ValueError("Discovery contribution mismatch")
+    return r
