@@ -23,8 +23,9 @@ from sklearn.preprocessing import StandardScaler
 
 from .stacking import date_weights
 from .information_graph import GRAPH_COLUMNS, build as build_graph, latest_versions
+from . import information_semantics as semantics, information_evidence as evidence
 
-VERSION = "information-v2.4"
+VERSION = "information-v2.5"
 NAME = "information_v2"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_RECORDS = 50_000
@@ -66,7 +67,7 @@ COLUMNS = ["event_count", "document_count", "source_groups", "independent_agreem
            "negative_share", "negation_share", "fresh_share", "filing_share",
            "mean_age_hours"] + ["tag_" + k for k in EVENTS] + [
                x for k in METRICS for x in ("surprise_" + k, "known_" + k)] + [
-               x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)] + list(GRAPH_COLUMNS)
+               x for k in RATIOS for x in ("ratio_" + k, "ratio_known_" + k)] + list(GRAPH_COLUMNS) + list(semantics.CLAIM_COLUMNS) + list(evidence.EVIDENCE_COLUMNS)
 
 def stamp(value):
     if not isinstance(value, (str, pd.Timestamp)) and not hasattr(value, "tzinfo"):
@@ -199,6 +200,8 @@ def evidence_summary(rows, cutoff):
         return None
     active,revisions = latest_versions(active)
     graph=build_graph(active)["features"]
+    semantic=semantics.summarize(active)["features"]
+    audited=evidence.summarize(active)["features"]
     active.sort(key=lambda r: (r["observed"], r["source"], r["id"]))
     events = defaultdict(list)
     for r in active:
@@ -207,6 +210,7 @@ def evidence_summary(rows, cutoff):
     polarity = np.zeros(4)
     independent_agreement = conflicts = single = 0
     texts = []
+    seen_text=set()
     numeric = defaultdict(list)
     ratios = defaultdict(list)
     groups = set()
@@ -222,14 +226,22 @@ def evidence_summary(rows, cutoff):
             for key, actual, estimate, estimate_at in r["facts"]:
                 facts[key].append((r["source_group"], norm, actual, estimate))
         distinct = list(unique.values())
-        texts.extend(distinct)
+        for t in distinct:
+            key=semantics.canon(t)
+            if key not in seen_text:
+                texts.append(t);seen_text.add(key)
         combined = " ".join(distinct)
         for name, pattern in EVENTS.items():
             tags[name] += int(bool(re.search(pattern, combined, flags=re.I)))
         # Contradictory directional language in a single event remains mixed.
         polarity += np.any(np.array([directional(t) for t in distinct]), axis=0)
         confirmed = {}
+        units=defaultdict(set)
+        for metric,period,unit in facts:units[(metric,period)].add(unit)
         for (metric, period, unit), values in facts.items():
+            if len(units[(metric,period)])>1:
+                conflicts+=1
+                continue
             actuals = {a for _, _, a, _ in values}
             estimates = {e for _, _, _, e in values if e is not None}
             if len(actuals) != 1 or len(estimates) > 1:
@@ -276,7 +288,7 @@ def evidence_summary(rows, cutoff):
     for k in RATIOS:
         f["ratio_known_"+k] = int(bool(ratios[k]))
         f["ratio_"+k] = float(np.mean(ratios[k])) if ratios[k] else 0.
-    return {**f, **graph, "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
+    return {**f, **graph, **semantic, **audited, "revision_count":revisions, "text": "\n".join(texts), "evidence_count": len(active)}
 
 def panel(records, keys):
     """Join on symbol and exchange close, never a future observed snapshot."""
@@ -369,19 +381,22 @@ def main():
     parser.add_argument("--symbol", required=True)
     parser.add_argument("--cutoff", required=True)
     parser.add_argument("--graph",action="store_true")
+    parser.add_argument("--evidence",action="store_true",help="Include evidence and claim-level explanation")
     args = parser.parse_args()
     rows = load_bytes(args.input.read_bytes())
     selected=[r for r in rows if r["symbol"] == args.symbol.upper()]
     result = evidence_summary(selected,args.cutoff)
     graph=None
-    if args.graph:
+    explanation=None
+    if args.graph or args.evidence:
         cut=stamp(args.cutoff); start=cut-pd.Timedelta(hours=LOOKBACK_HOURS)
-        active=[r for r in selected if start<r["published"]<=r["observed"]<=cut]
-        graph=build_graph(latest_versions(active)[0])
+        active=latest_versions([r for r in selected if start<r["published"]<=r["observed"]<=cut])[0]
+        if args.graph:graph=build_graph(active)
+        if args.evidence:explanation={"evidence":evidence.summarize(active),"semantics":semantics.summarize(active)}
     if result:
         result.pop("text")
     print(json.dumps({"version": VERSION, "status": "research_only",
-                      "summary": result,"graph":graph}, indent=2, allow_nan=False))
+                      "summary": result,"graph":graph,"explanation":explanation}, indent=2, allow_nan=False))
 
 if __name__ == "__main__":
     main()
