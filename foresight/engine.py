@@ -324,7 +324,8 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):
         targets,context=split_context(prices)
         if sorted(context.symbol.unique())!=bundle.get("context_universe",[]):
             raise ValueError("Context universe differs from registered model")
-        data,cols=panel(prices,events,bundle["horizon"])
+        from .world_state import MARKER
+        data,cols=panel(prices,events,bundle["horizon"],world_version=2 if MARKER in bundle["features"] else 1)
         if bundle["version"]!=VERSION:
             raise ValueError("Registered model uses a different engine version; retain its original environment")
         if cols!=bundle["features"]:

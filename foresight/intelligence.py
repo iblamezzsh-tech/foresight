@@ -32,7 +32,7 @@ NEW_FEATURES = ["ret2", "ret40", "downside_vol20", "volume_z20", "drawdown60",
                 "volume_pressure3", "recent_up_fraction10"]
 
 
-def panel(prices, events, horizon):
+def _legacy_panel(prices, events, horizon):
     targets,context=split_context(prices)
     frame, cols = legacy_panel(targets, events, horizon)
     g = frame.groupby("symbol", sort=False)
@@ -84,6 +84,27 @@ def panel(prices, events, horizon):
     return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + bar_cols + filing_cols + context_cols + fund_cols + macro_cols + seq_cols
 
 
+def panel(prices, events, horizon, *, world_version=2):
+    """New training uses V2; old saved bundles retain exact legacy semantics."""
+    frame,cols=_legacy_panel(prices,events,horizon)
+    if world_version==1:return frame,cols
+    if world_version!=2:raise ValueError("Unknown world-state feature version")
+    from .world_state import build
+    _,context=split_context(prices)
+    frame,new=build(frame,context,horizon)
+    # Preserve the old feature names for downstream interfaces but correct
+    # their definitions only in the explicitly versioned V2 panel.
+    frame["downside_vol20"]=frame["ws_v2_downside_rms20"]
+    frame["shock1"]=frame["ws_v2_shock1_prior"]
+    frame["shock3"]=frame["ws_v2_shock3_prior"]
+    frame["volume_z20"]=frame["ws_v2_volume_surprise20"]
+    # Legacy sequence volume channel must reflect the same revised definition.
+    seq=[c for c in cols if c.startswith("seq_")]
+    frame,actual=add_sequences(frame.drop(columns=seq))
+    if seq!=actual:raise ValueError("Temporal feature schema changed")
+    return frame,cols+new
+
+
 def estimator(name):
     impute = lambda: SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)
     if name.startswith("linear"):
@@ -106,7 +127,7 @@ def select_features(frame, cols):
     for col in cols:
         if col.startswith("seq_"): continue  # separate temporal experts own these
         x=frame[col]
-        if x.notna().mean()<.1 or x.nunique(dropna=True)<2:
+        if x.notna().mean() < (.6 if col.startswith('ws_v2_') else .1) or x.nunique(dropna=True)<2:
             continue
         redundant=False
         for previous in keep:
