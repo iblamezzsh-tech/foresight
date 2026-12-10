@@ -107,10 +107,49 @@ def append(path, symbol, source, observed_at, records, status):
                    (symbol,source,observed,status,len(records)))
     return inserted
 
+def verify(path):
+    """Read-only archive integrity check; not external source certification."""
+    uri=Path(path).resolve().as_uri()+"?mode=ro"
+    counts={"verified_revisions":0,"legacy_revisions":0,"coverage_rows":0}
+    with closing(sqlite3.connect(uri,uri=True)) as db:
+        if db.execute("PRAGMA integrity_check").fetchone()[0]!="ok":
+            raise ValueError("SQLite archive integrity failure")
+        for symbol,source,provider_id,revision,observed,payload in db.execute(
+                "SELECT symbol,source,provider_id,revision,observed_at,payload FROM documents"):
+            raw=json.loads(payload)
+            info.parse(raw)
+            if (raw["symbol"],raw["source"],raw["id"],raw["observed_at"])!=(symbol,source,revision,observed):
+                raise ValueError("Document archive identity mismatch")
+            stable={k:v for k,v in raw.items() if k not in ("observed_at","id")}
+            expected=digest([digest(stable),observed])
+            if raw.get("document_key")==provider_id and expected==revision:
+                counts["verified_revisions"]+=1
+            else:
+                # Older V2.3/V2.4 archives used content-only IDs. Validate
+                # their original scheme; never silently upgrade their claim.
+                old=dict(raw,id=provider_id)
+                old.pop("observed_at",None)
+                if digest(old)!=revision or raw.get("document_key",provider_id)!=provider_id:
+                    raise ValueError("Document revision checksum mismatch")
+                counts["legacy_revisions"]+=1
+            if db.execute("SELECT 1 FROM coverage WHERE symbol=? AND source=? AND observed_at=?",
+                          (symbol,source,observed)).fetchone() is None:
+                raise ValueError("Missing capture coverage lineage")
+        for symbol,source,observed,status,n in db.execute(
+                "SELECT symbol,source,observed_at,status,records FROM coverage"):
+            info.stamp(observed)
+            if status not in {"ok","empty","partial","error","unavailable"} or n<0:
+                raise ValueError("Invalid coverage lineage")
+            if status in {"empty","error","unavailable"} and n:
+                raise ValueError("Coverage status mismatch")
+            counts["coverage_rows"]+=1
+    return {**counts,"status":"archive_integrity_checked","source_certification":"not_independently_verified"}
+
 def export(path, destination, start, end):
     start, end = info.stamp(start).isoformat(), info.stamp(end).isoformat()
     if start >= end:
         raise ValueError("Invalid export interval")
+    verify(path)
     dest = Path(destination)
     if dest.resolve() == Path(path).resolve():
         raise ValueError("Export must not overwrite archive")
@@ -290,6 +329,7 @@ def main():
     c=sub.add_parser("collect")
     c.add_argument("--db",required=True);c.add_argument("--universe",required=True,type=Path)
     c.add_argument("--sec",action="store_true");c.add_argument("--yahoo",action="store_true")
+    v=sub.add_parser("verify");v.add_argument("--db",required=True)
     e=sub.add_parser("export")
     e.add_argument("--db",required=True);e.add_argument("--out",required=True)
     e.add_argument("--start",required=True);e.add_argument("--end",required=True)
@@ -298,6 +338,8 @@ def main():
         if not (args.sec or args.yahoo):
             p.error("Select at least one source")
         result=collect(args.db,json.loads(args.universe.read_text()),yahoo=args.yahoo,sec=args.sec)
+    elif args.command=="verify":
+        result=verify(args.db)
     else:
         result={"records":export(args.db,args.out,args.start,args.end)}
     print(json.dumps(result,indent=2,allow_nan=False))

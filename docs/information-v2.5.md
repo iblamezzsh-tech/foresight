@@ -43,3 +43,5 @@ gate, not a guarantee. No promotion or ledger edits.
 Remaining work requires real licensed observations, independently annotated
 NLP data, source verification, calibrated prospective results, and model
 review. A deep transformer and causal market-impact model are not claimed.
+
+Archive export requires an internal read-only checksum and coverage-lineage audit (`python -m foresight.information_capture verify --db data/info.db`). This detects accidental or uncoordinated changes, not a malicious rewrite of the entire archive. Prospective review also enforces target-session market close and originally matched creation times.

@@ -9,6 +9,8 @@ import sqlite3
 import numpy as np
 import pandas as pd
 from .sessions import origin_window_open,target_session
+import pandas_market_calendars as mcal
+from functools import lru_cache
 from .prediction import evaluate,paired_block_ci
 from .stacking import date_weights,weighted_loss
 from .information_validation import diagnostics
@@ -36,18 +38,29 @@ def review(path,model_id,symbols,start,end,cutoff):
                         "AND f.model_id IN ("+",".join("?" for _ in ids)+")",
                         (start,end,*ids.values())).fetchall()
     groups={};origins=set();invalid=0
+    @lru_cache(maxsize=None)
+    def maturity(origin):
+        target=target_session(origin,3).date().isoformat()
+        schedule=mcal.get_calendar("NASDAQ").schedule(start_date=target,end_date=target)
+        return target,schedule.iloc[0].market_close
+    @lru_cache(maxsize=None)
+    def valid_origin(origin,created):
+        return origin_window_open(origin,created)
     for mid,sym,origin,target,created,p,ref,ret,settled in rows:
         if sym not in symbols:continue
         origins.add(origin)
         if ret is None or settled is None:continue
         try:
-            if (target!=target_session(origin,3).date().isoformat() or
-                not origin_window_open(origin,created) or stamp(created)>cut or stamp(settled)>cut or
-                stamp(settled)<=stamp(created) or stamp(settled).date()<pd.Timestamp(target).date() or
+            expected,target_close=maturity(origin)
+            if (target!=expected or
+                not valid_origin(origin,created) or stamp(created)>cut or stamp(settled)>cut or
+                stamp(settled)<=stamp(created) or stamp(settled)<target_close or
                 not np.isfinite([p,ref,ret]).all() or not 0<=p<=1 or ref<=0):
                 invalid+=1;continue
         except (TypeError,ValueError):invalid+=1;continue
-        groups.setdefault(origin,{}).setdefault(sym,{})[inverse[mid]]=(p,ref,ret,target)
+        if inverse[mid]=="neutral" and p!=.5:
+            invalid+=1;continue
+        groups.setdefault(origin,{}).setdefault(sym,{})[inverse[mid]]=(p,ref,ret,target,created)
     matched=[];excluded={}
     for origin in sorted(origins):
         cohort=groups.get(origin,{})
@@ -57,7 +70,7 @@ def review(path,model_id,symbols,start,end,cutoff):
         for sym in symbols:
             entries=cohort[sym]
             reference=entries["primary"]
-            if any(x[3]!=reference[3] or not np.isclose(x[1],reference[1],rtol=1e-10,atol=1e-10)
+            if any(x[3]!=reference[3] or stamp(x[4])!=stamp(reference[4]) or not np.isclose(x[1],reference[1],rtol=1e-10,atol=1e-10)
                    or not np.isclose(x[2],reference[2],rtol=1e-10,atol=1e-10) for x in entries.values()):
                 break
             records.append({"date":pd.Timestamp(origin),"symbol":sym,"target":int(reference[2]>0),

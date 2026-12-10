@@ -16,7 +16,7 @@ class ReviewTests(unittest.TestCase):
             ids=["m","m:research:"+NAME]+["m:baseline:"+n for n in BASELINES]
             for mid in ids:
                 db.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?)",
-                           (mid,"X",origin,target,3,"2024-07-02T21:00:00+00:00",.6,100.,"research"))
+                           (mid,"X",origin,target,3,"2024-07-02T21:00:00+00:00",.5 if mid.endswith(":neutral") else .6,100.,"research"))
                 db.execute("INSERT INTO outcomes VALUES(?,?,?,?,?,?)",
                            (mid,"X",origin,3,target+"T21:00:00+00:00",.01))
             db.commit();db.close()
@@ -27,5 +27,12 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(b["promotion_eligible"])
             self.assertIn("insufficient_prospective_cohorts",b["blockers"])
             self.assertEqual(len(b["comparisons"]),6)
+            # A target-day settlement before exchange close is ineligible.
+            with sqlite3.connect(path) as db:
+                db.execute("DROP TRIGGER immutable_o_update")
+                db.execute("UPDATE outcomes SET settled_at=? WHERE model_id=?",(target+"T12:00:00+00:00",ids[1]))
+            c=review(path,"m",["X"],origin,origin,"2024-07-10T00:00:00Z")
+            self.assertEqual(c["matched_cohorts"],0)
+            self.assertEqual(c["invalid_rows"],1)
 
 if __name__=="__main__":unittest.main()

@@ -47,6 +47,21 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(f["positive_share"],1)
             self.assertEqual(f["revision_count"],2)
 
+    def test_archive_integrity_and_tampering(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"info.db";out=Path(root)/"info.jsonl"
+            cap.append(path,"X","yahoo","2024-07-02T15:01:00Z",[self.row()],"ok")
+            self.assertEqual(cap.verify(path)["verified_revisions"],1)
+            with cap.connect(path) as db:
+                row=json.loads(db.execute("SELECT payload FROM documents").fetchone()[0])
+                row["text"]="Changed without revision"
+                db.execute("UPDATE documents SET payload=?",(json.dumps(row),))
+            with self.assertRaises(ValueError):
+                cap.verify(path)
+            with self.assertRaises(ValueError):
+                cap.export(path,out,"2024-07-02T00:00:00Z","2024-07-02T16:00:00Z")
+            self.assertFalse(out.exists())
+
     def test_entity_alias_and_ambiguity(self):
         aliases={"A":["Apple"],"M":["Microsoft"]}
         self.assertEqual(cap.resolve("Pineapple",aliases),set())
