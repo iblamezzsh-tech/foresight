@@ -37,7 +37,7 @@ def feature_panel(store,provider,instruments,start,end,**kwargs):
 
 def _feature_panel(store,provider,instruments,start,end,*,mode="observed",archive_cutoff=None,
                   delay_minutes=60,macro_instruments=(),max_macro_age_days=120,max_financial_age_days=150,
-                  price_policy="conservative",_connection=None):
+                  price_policy="conservative",providers=None,_connection=None):
     """One causal feature row per explicit active instrument/session.
     No labels, no fabricated coverage, no automatic promotion.
     Close values must be vendor-consistent; corporate actions in the return
@@ -46,6 +46,12 @@ def _feature_panel(store,provider,instruments,start,end,*,mode="observed",archiv
     if price_policy not in {"conservative","raw_total_return"}:
         raise ValueError("Unknown price policy")
     from .data_actions import total_returns,summarize
+    provider=identifier(provider)
+    if providers is None: providers={}
+    if not isinstance(providers,dict) or set(providers)-{"membership","action","financial","macro","coverage"}:
+        raise ValueError("Invalid feature provider routing")
+    sources={kind:identifier(providers.get(kind,provider)) for kind in ("membership","action","financial","macro","coverage")}
+    sources["price"]=provider
     ids=sorted(set(identifier(x) for x in instruments))
     macro=sorted(set(identifier(x) for x in macro_instruments))
     if not ids or len(ids)>100 or len(macro)>30 or set(ids)&set(macro):
@@ -64,16 +70,16 @@ def _feature_panel(store,provider,instruments,start,end,*,mode="observed",archiv
         pos=positions[day]
         window=history[max(0,pos-60):pos+1]
         kwargs={"mode":mode,"archive_cutoff":archive_cutoff,"_connection":_connection}
-        membership=store.asof(provider,cutoff,kind="membership",instruments=ids,**kwargs)
+        membership=store.asof(sources["membership"],cutoff,kind="membership",instruments=ids,**kwargs)
         prices=store.asof(provider,cutoff,kind="price",start=window[0],end=day,instruments=ids,**kwargs)
-        actions=store.asof(provider,cutoff,kind="action",start=window[0],end=day,instruments=ids,**kwargs)
-        financial=store.asof(provider,cutoff,kind="financial",instruments=ids,**kwargs)
-        mf=store.asof(provider,cutoff,kind="macro",instruments=macro,**kwargs) if macro else pd.DataFrame()
-        coverage=store.asof(provider,cutoff,kind="coverage",start=window[0],end=day,instruments=ids,**kwargs) if price_policy=="raw_total_return" else pd.DataFrame()
+        actions=store.asof(sources["action"],cutoff,kind="action",start=window[0],end=day,instruments=ids,**kwargs)
+        financial=store.asof(sources["financial"],cutoff,kind="financial",instruments=ids,**kwargs)
+        mf=store.asof(sources["macro"],cutoff,kind="macro",instruments=macro,**kwargs) if macro else pd.DataFrame()
+        coverage=store.asof(sources["coverage"],cutoff,kind="coverage",start=window[0],end=day,instruments=ids,**kwargs) if price_policy=="raw_total_return" else pd.DataFrame()
         for f in (membership,prices,actions,financial,mf,coverage):
             if not f.empty:
                 batch_ids.update(f.batch_id)
-                record_hashes.update(f.row_sha)
+                record_hashes.update(digest(canonical([r.provider,r.row_sha,r.batch_id]).encode()) for r in f.itertuples(index=False))
         groups=[{k:g for k,g in frame.groupby("instrument_id",sort=False)} if not frame.empty else {} for frame in (membership,prices,actions,financial,mf,coverage)]
         members,price_groups,action_groups,fin_groups,macro_groups,coverage_groups=groups
         for instrument in ids:
@@ -141,7 +147,7 @@ def _feature_panel(store,provider,instruments,start,end,*,mode="observed",archiv
                     row["macro:"+mid+":"+metric]=float(record.value) if age<=max_macro_age_days and pd.notna(record.value) else np.nan
             rows.append(row)
     frame=pd.DataFrame(rows) if rows else pd.DataFrame(columns=["date","instrument_id","cutoff","price_status","ret1","ret3","ret5","ret20","ret60","vol20"])
-    report={"schema":3,"price_policy":price_policy,"provider":provider,"mode":mode,"archive_cutoff":archive_cutoff,
+    report={"schema":3,"price_policy":price_policy,"provider":provider,"providers":sources,"mode":mode,"archive_cutoff":archive_cutoff,
             "start":start,"end":end,"delay_minutes":delay_minutes,"instruments":ids,
             "macro_instruments":macro,"max_macro_age_days":max_macro_age_days,
             "max_financial_age_days":max_financial_age_days,"rows":len(frame),

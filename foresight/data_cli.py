@@ -75,6 +75,7 @@ def main(argv=None):
     fp.add_argument("--archive-cutoff")
     fp.add_argument("--delay-minutes",type=int,default=60)
     fp.add_argument("--price-policy",choices=["conservative","raw_total_return"],default="conservative")
+    fp.add_argument("--providers",help="JSON mapping of feature domains to provider IDs")
     fp.add_argument("--out",required=True)
     rc=sub.add_parser("records-compare")
     for flag in ("left","right","cutoff","out"):
@@ -216,7 +217,8 @@ def main(argv=None):
                     from .data_features import feature_panel,quality_gate
                     f,result=feature_panel(store,args.provider,args.instruments,args.start,args.end,
                         mode=args.mode,archive_cutoff=args.archive_cutoff,delay_minutes=args.delay_minutes,
-                        macro_instruments=args.macro_instruments,price_policy=args.price_policy)
+                        macro_instruments=args.macro_instruments,price_policy=args.price_policy,
+                        providers=json.loads(Path(args.providers).read_text()) if args.providers else None)
                     result["quality_gate"]=quality_gate(f,result)
                 data=csv_bytes(f)
                 result["export_sha"]=digest(data)

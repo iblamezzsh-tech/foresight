@@ -153,3 +153,27 @@ class V3Tests(unittest.TestCase):
         self.assertEqual(len(self.store.asof("bench",T)),20000)
         query=time.perf_counter()-start
         print(f"DATA_V3_SYNTHETIC_BENCH rows=20000 ingest_and_idempotent_replay_seconds={elapsed:.3f} asof_seconds={query:.3f}",flush=True)
+
+
+    def test_feature_routing_between_sources(self):
+        from foresight.data_features import feature_panel
+        import pandas_market_calendars as mcal
+        sched=mcal.get_calendar("NASDAQ").schedule("2024-03-01","2024-07-03")
+        rows=[]
+        for i,(day,r) in enumerate(sched.iterrows()):
+            rows.append(rec(day.date().isoformat(),r.market_close.isoformat(),100+i))
+        membership=rec("2024-03-01","2024-02-29T20:00:00Z",1,"active","membership","boolean")
+        macro=rec("2024-06-01","2024-07-01T20:00:00Z",3.5,"rate","macro","percent")
+        macro[0]="CPI"
+        with patch("foresight.data_records.utc",side_effect=lambda v=None:utc(T if v is None else v)):
+            self.store.ingest("market",batch(rows))
+            self.store.ingest("universe",batch([membership]))
+            self.store.ingest("economy",batch([macro]))
+        f,r=feature_panel(self.store,"market",["ID"],"2024-07-03","2024-07-03",
+            mode="reconstructed",archive_cutoff=T,macro_instruments=["CPI"],
+            providers={"membership":"universe","macro":"economy"})
+        self.assertEqual(f.price_status.tolist(),["ok"])
+        self.assertEqual(f["macro:CPI:rate"].tolist(),[3.5])
+        self.assertEqual(r["providers"]["macro"],"economy")
+        self.assertEqual(len(r["source_batches"]),3)
+        self.assertFalse(r["model_eligible"])

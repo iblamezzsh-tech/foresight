@@ -74,3 +74,14 @@ The expected-key reconciliation scope can be passed via --expected-keys
 with an instrument_id,effective_on CSV. The regression suite includes a
 20,000-row synthetic ingestion, idempotent replay and as-of retrieval benchmark
 and prints timings to CI logs. It is not a live market performance benchmark.
+
+
+## Multi-source causal feature interface
+
+The optional --providers JSON maps membership, action, financial, macro and
+coverage domains to explicit provider namespaces. Prices still use --provider.
+All domains share one database read snapshot and one temporal cutoff per origin;
+provider, batch and record identity participate in lineage. Instrument IDs must
+be mapped externally to consistent stable identities; no automatic joins by
+ambiguous ticker. Raw market capture now checks original OHLCV consistency and
+exact session coverage before committing records/advancing maintenance state.

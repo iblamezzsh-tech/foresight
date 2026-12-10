@@ -14,7 +14,7 @@ import pandas as pd
 from .data_intelligence import utc,csv_bytes
 from .data_records import RecordStore,COLUMNS,identifier
 from .data_providers import collect_market
-from .sessions import latest_completed
+from .sessions import latest_completed,sessions
 
 PROVIDER="yfinance-observed"
 METRICS={"Open":("price","open","USD"),"High":("price","high","USD"),
@@ -76,6 +76,7 @@ def capture_market(w,mapping,*,start=None,end=None):
         data,raw=raw,spec={**spec,"identity_mapping":mapping})
     observed=snapshot["observed_at"]
     payload=json.loads(raw)
+    expected={d.date().isoformat() for d in sessions(start,end)}
     if set(payload)!=set(mapping):
         raise ValueError("Unexpected provider instrument response")
     store=RecordStore(w)
@@ -92,6 +93,10 @@ def capture_market(w,mapping,*,start=None,end=None):
             if day in seen or not start<=day<=end:
                 raise ValueError("Duplicate or out-of-range provider bar")
             seen.add(day)
+            if not all(pd.notna(bar[col]) and math.isfinite(float(bar[col])) for col in ("Open","High","Low","Close","Volume")):
+                raise ValueError("Incomplete raw OHLCV; checkpoint not advanced")
+            if not 0<float(bar["Low"])<=min(float(bar["Open"]),float(bar["Close"])) or float(bar["High"])<max(float(bar["Open"]),float(bar["Close"])) or float(bar["Volume"])<0:
+                raise ValueError("Invalid raw OHLCV; checkpoint not advanced")
             for col,(kind,metric,unit) in METRICS.items():
                 if col not in f:
                     continue
@@ -123,6 +128,8 @@ def capture_market(w,mapping,*,start=None,end=None):
                     revision=0
                 source="YF:"+snapshot["snapshot"]+":"+ticker+":"+metric
                 rows.append([instrument,kind,metric,day,observed,observed,revision,value,unit,source])
+        if seen!=expected:
+            raise ValueError("Raw session coverage mismatch; checkpoint not advanced")
     if rows:
         result=store.ingest(PROVIDER,csv_bytes(pd.DataFrame(rows,columns=COLUMNS)))
     else:
