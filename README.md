@@ -80,3 +80,7 @@ New three-session training runs include a CPU neural transition expert, trained 
 ## Foresight 2.0 — unified cognitive core
 
 The three-session primary research model now uses a development-gated multi-domain meta-learner, with contextual pooling, missing-input fallback, coherent risk outputs and immutable reference/provenance recording. See [architecture and validation contract](docs/cognitive-core.md). Old model bundles are unchanged.
+
+## Predictive Intelligence V3
+
+Dynamic reservoir-state architecture selection, episodic memory, conditional uncertainty, pre-exposure falsification, and bounded continual-refit research with an optional ledger-driven agent. See [V3 protocol](docs/predictive-v3.md).

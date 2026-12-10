@@ -89,7 +89,14 @@ def cycle(config):
     # Primary, ordinary experts, research candidates and bandit are persisted
     # by one ledger transaction. No primary probability is modified.
     stats=record(ledger,result,bundle)
-    return {"status":"recorded","origin":day,"collection":collection,"settlement":settlement,
+    research=None
+    if config.get("continual_research"):
+        from .continual_research import autonomous_audit
+        try:
+            research=autonomous_audit(prices,ledger,bundle["model_id"],day,cutoff,config["continual_research"]["output_dir"])
+        except Exception as exc:
+            research={"status":"research_failed_after_record","error_type":type(exc).__name__}
+    return {"status":"recorded","continual_research":research,"origin":day,"collection":collection,"settlement":settlement,
             "maintenance":maintenance,"information_capture":information,
             "ledger":stats,"bandit":result["bandit"],"forecast":result}
 
