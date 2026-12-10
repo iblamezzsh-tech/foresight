@@ -317,10 +317,9 @@ def fit_base(frame):
                            max_features=8192, sublinear_tf=True)
     scaler = StandardScaler()
     texts = frame.text.map(lambda x: x if normalized(x) else "emptytext")
-    x = hstack([csr_matrix(scaler.fit_transform(frame[COLUMNS])),
-                word.fit_transform(texts), char.fit_transform(texts)], format="csr")
-    numeric=csr_matrix(scaler.transform(frame[COLUMNS]))
-    text=hstack([word.transform(texts),char.transform(texts)],format="csr")
+    numeric=csr_matrix(scaler.fit_transform(frame[COLUMNS]))
+    text=hstack([word.fit_transform(texts),char.fit_transform(texts)],format="csr")
+    x=hstack([numeric,text],format="csr")
     from sklearn.decomposition import TruncatedSVD
     n=min(32,text.shape[1]-1,text.shape[0]-1)
     latent=TruncatedSVD(n_components=n,random_state=42) if n>=2 else None

@@ -29,6 +29,24 @@ class CaptureTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM documents").fetchone()[0],2)
                 self.assertEqual(db.execute("SELECT count(*) FROM coverage").fetchone()[0],3)
 
+    def test_reversion_and_clock_integrity(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"info.db";out=Path(root)/"info.jsonl"
+            row=self.row()
+            for i,text in enumerate(("Revenue beats estimates","Revenue misses estimates","Revenue beats estimates")):
+                self.assertEqual(cap.append(path,"X","yahoo",f"2024-07-02T15:0{i+1}:00Z",
+                                             [dict(row,text=text)],"ok"),1)
+            with self.assertRaises(ValueError):
+                cap.append(path,"X","yahoo","2024-07-02T15:00:00Z",[],"empty")
+            cap.export(path,out,"2024-07-02T00:00:00Z","2024-07-02T16:00:00Z")
+            rows=info.load_bytes(out.read_bytes())
+            self.assertEqual(len(rows),3)
+            f=info.evidence_summary(rows,"2024-07-02T15:02:30Z")
+            self.assertEqual(f["negative_share"],1)
+            f=info.evidence_summary(rows,"2024-07-02T16:00:00Z")
+            self.assertEqual(f["positive_share"],1)
+            self.assertEqual(f["revision_count"],2)
+
     def test_entity_alias_and_ambiguity(self):
         aliases={"A":["Apple"],"M":["Microsoft"]}
         self.assertEqual(cap.resolve("Pineapple",aliases),set())

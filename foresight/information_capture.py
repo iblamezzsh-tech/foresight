@@ -65,6 +65,11 @@ def append(path, symbol, source, observed_at, records, status):
         raise ValueError("Coverage status contradicts records")
     inserted = 0
     with closing(connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        last=db.execute("SELECT MAX(observed_at) FROM coverage WHERE symbol=? AND source=?",(symbol,source)).fetchone()[0]
+        if last is not None and info.stamp(last)>info.stamp(observed):
+            raise ValueError("Capture clock moved backwards")
+        batch={}
         for raw in records:
             row = dict(raw)
             if row["symbol"] != symbol or row["source"] != source:
@@ -73,13 +78,31 @@ def append(path, symbol, source, observed_at, records, status):
             provider_id = row["id"]
             row["document_key"] = provider_id
             # Changes in original source content become explicit new revisions.
-            stable = {k:v for k,v in row.items() if k != "observed_at"}
-            revision = digest(stable)
-            row["id"] = revision
+            stable = {k:v for k,v in row.items() if k not in ("observed_at","id")}
+            content_hash=digest(stable)
+            if provider_id in batch:
+                if batch[provider_id]!=content_hash:
+                    raise ValueError("Conflicting provider versions in one capture")
+                continue
+            batch[provider_id]=content_hash
+            previous=db.execute("SELECT observed_at,payload FROM documents WHERE symbol=? AND source=? AND provider_id=? ORDER BY observed_at DESC,revision DESC LIMIT 1",
+                                (symbol,source,provider_id)).fetchone()
+            if previous is not None:
+                old=json.loads(previous[1])
+                old.setdefault("document_key",provider_id)
+                old_hash=digest({k:v for k,v in old.items() if k not in ("observed_at","id")})
+                if old_hash==content_hash:
+                    continue
+                if info.stamp(previous[0])>=info.stamp(observed):
+                    raise ValueError("Revision requires later observation time")
+            # A return to an earlier payload is a new observed revision, not
+            # suppressed forever by content-only deduplication.
+            revision=digest([content_hash,observed])
+            row["id"]=revision
             info.parse(row)
-            result = db.execute("INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?)",
-                (symbol,source,provider_id,revision,observed,canonical(row)))
-            inserted += result.rowcount
+            result=db.execute("INSERT INTO documents VALUES(?,?,?,?,?,?)",
+                              (symbol,source,provider_id,revision,observed,canonical(row)))
+            inserted+=result.rowcount
         db.execute("INSERT INTO coverage(symbol,source,observed_at,status,records) VALUES(?,?,?,?,?)",
                    (symbol,source,observed,status,len(records)))
     return inserted
@@ -189,7 +212,7 @@ def sec_facts(payload, accession):
     return result[:64]
 
 def sec_records(symbol,cik,submissions,facts,now):
-    if int(submissions["cik"]) != int(cik) or symbol not in submissions.get("tickers",[]):
+    if int(submissions["cik"]) != int(cik) or symbol not in submissions.get("tickers",[]) or ("cik" in facts and int(facts["cik"])!=int(cik)):
         raise ValueError("SEC company mapping mismatch")
     table = submissions["filings"]["recent"]
     required = ("form","accessionNumber","acceptanceDateTime")

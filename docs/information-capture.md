@@ -44,3 +44,5 @@ labels, observed historical coverage, prospective outcomes, all-baseline
 evaluation, and reviewed promotion. The expert remains zero-weight.
 
 V2.4 exports a stable document_key alongside the revision ID. Feature generation selects the latest observed revision of a source document at each cutoff; ambiguous simultaneous versions remain visible to conflict checks. Historical exports remain available and unchanged.
+
+Capture rejects a backwards clock per symbol/source. Reappearance of an older payload after a revision is recorded as a new observation; same-batch conflicts are rejected transactionally.
