@@ -51,6 +51,16 @@ class WorldStateTests(unittest.TestCase):
         cols=["ws_v2_"+n for n in ("beta60","residual1","correlation60","reference_ret20","stress_score")]
         pd.testing.assert_frame_equal(a.loc[a.symbol!="DEMO_C",cols].reset_index(drop=True),b[cols].reset_index(drop=True))
 
+    def test_late_context_does_not_rewrite_world_history(self):
+        p=self.p.copy()
+        cut=sorted(p.date.unique())[250]
+        p=p.loc[~((p.symbol=="CTX:SPY")&(p.date<=cut))]
+        a,_=panel(p,None,3)
+        b,_=panel(p[p.date<=cut],None,3)
+        # Full legacy schema can differ, but all V2 features and states cannot.
+        cols=list(COLUMNS)+["regime"]
+        pd.testing.assert_frame_equal(a.loc[a.date<=cut,cols].reset_index(drop=True),b[cols].reset_index(drop=True))
+
     def test_scale_and_drift(self):
         a,cols=panel(self.p,None,3)
         p=self.p.copy();p.loc[p.symbol=="DEMO_B","close"]*=10

@@ -17,8 +17,10 @@ context columns in the legacy panel retain their original schema restrictions.
 Feature metadata and a deterministic contract hash are exposed via
 world_state.contract(). Quantile drift helpers are training-reference only.
 No new dependencies or future labels enter the feature builder. The market
-reference is chosen by explicit context identity (SPY then QQQ), not fitted
-future coverage. Supply a stable context universe across runs. The daily
+reference latches to the first observed SPY or QQQ (SPY on simultaneous
+starts), and never changes later. Before that, only the observed-universe proxy
+is available. Supply a stable context universe across runs. New bundles persist
+a training-only drift reference and expose contract and drift in the report. The daily
 legacy interface still does not certify observation timestamps, corporate
 action vintages, or source membership; use Data Intelligence's separate
 point-in-time gates for that evidence.

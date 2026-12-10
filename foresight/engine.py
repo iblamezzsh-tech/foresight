@@ -22,6 +22,7 @@ from .diagnostics import reference_profile, support, sensitivity, drift_report
 from .evaluation import conditional_metrics, decision_diagnostics, date_scores, probability_support
 from .stacking import fit_baselines, baseline_predictions, calibration_parts, fit_calibration_policy, fit_short_expert
 from .context import split_context, context_complete
+from .world_state import drift_reference as world_drift_reference
 from .observations import validate_bars
 from .unified import fit_unified, forecast as unified_forecast, score as unified_score, fit_atoms
 from .online import candidates as online_candidates, choose as choose_online, extract as extract_online, forecast_replay
@@ -141,6 +142,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             "unified":unified,"replay_start":cal_start.date().isoformat(),"online_policy":online_policy,
             "financial_features":bool(events is not None and not events.empty and events.kind.isin(["revenue","net_income"]).any()),
             "profile":reference_profile(train,cols),
+             "world_state_profile":world_drift_reference(train),
             "event_features":bool(events is not None and not events.empty),
             "training_universe":sorted(train.symbol.unique()),
             "data_universe":sorted(targets.symbol.unique()),
@@ -275,6 +277,11 @@ def forecast_panel(bundle,data):
     recent_dates=dates_of(data)[-20:]
     recent=data.loc[data.date.isin(recent_dates)].dropna(subset=["ret60","vol20"])
     drift=drift_report(bundle["profile"],recent)
+    world_report=None
+    if "world_state_profile" in bundle:
+        from .world_state import contract, drift as world_drift, STATES
+        world_report={"contract":contract(),"drift":world_drift(bundle["world_state_profile"],recent),
+                      "states":list(STATES),"probability_semantics":"descriptive_unvalidated"}
     changed_universe=set(latest.symbol)!=set(bundle.get("data_universe",latest.symbol))
     out=[]
     baseline_live=baseline_predictions(bundle["baseline_state"],latest)
@@ -316,6 +323,7 @@ def forecast_panel(bundle,data):
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,
+            **({"world_state":world_report} if world_report is not None else {}),
             "drift":drift,"drift_window_sessions":len(recent_dates),"excluded_stale_symbols":sorted(set(data.symbol)-set(latest.symbol))}
 
 def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None):

@@ -146,7 +146,6 @@ def build(frame, context, horizon):
     put("peer_count",n.astype(float))
     put("peer_ret20",div(total-out.ret20.fillna(0),n.astype(float)).where(n>=2))
     put("universe_count",valid.astype(float))
-    breadth=up.copy() # daily up unused for breadth; use 20-session trend
     breadth=(out.ret20>0).astype(float).where(out.ret20.notna())
     put("breadth",breadth.groupby(out.date).transform("mean").where(valid>=3))
     put("dispersion20",d.ret20.transform("std").where(valid>=3))
@@ -160,12 +159,18 @@ def build(frame, context, horizon):
         s=raw.sort_values("date").set_index("date").close.astype(float)
         closes[name]=s.reindex(days)
         matrix[name]=s.pct_change(fill_method=None).reindex(days)
-    # Pick a reference by explicit instrument identity, not realized quality.
-    # SPY first, QQQ second. A missing selected instrument remains missing.
-    names=set(context.symbol)
-    reference="SPY" if "CTX:SPY" in names else "QQQ" if "CTX:QQQ" in names else None
-    reference_ret=matrix[reference] if reference else pd.Series(np.nan,index=days)
-    reference_close=closes[reference] if reference else pd.Series(np.nan,index=days)
+    # A missing latched instrument remains missing.
+    # Latch to the first observed reference; simultaneous starts prefer SPY.
+    # Never switch later or let a future instrument change earlier rows.
+    available=closes[["SPY","QQQ"]].notna()
+    first=available.any(axis=1)
+    reference=None
+    if first.any():
+        start=first[first].index[0]
+        reference="SPY" if available.loc[start,"SPY"] else "QQQ"
+    seen=first.cummax()
+    reference_ret=matrix[reference].where(seen) if reference else pd.Series(np.nan,index=days)
+    reference_close=closes[reference].where(seen) if reference else pd.Series(np.nan,index=days)
     ref20=reference_close.pct_change(20,fill_method=None)
     refvol=reference_ret.rolling(20).std()
     def day(name,x): put(name,out.date.map(x))
@@ -191,15 +196,17 @@ def build(frame, context, horizon):
     day("sector_dispersion",sector.std(axis=1).where(sector.count(axis=1)>=3))
     day("equity_bond_corr60",matrix.SPY.rolling(60).corr(matrix.TLT).clip(-1,1))
     day("risk_asset_corr60",matrix.SPY.rolling(60).corr(matrix.HYG).clip(-1,1))
-    # Proxy only when no explicit broad-market instrument was supplied.
-    if reference is None:
-        count_by_day=d.ret20.count().reindex(days)
-        trend_raw=d.ret20.median().reindex(days).where(count_by_day>=3)
-        risk_raw=d.vol20.median().reindex(days).where(d.vol20.count().reindex(days)>=3)
-    else:
-        trend_raw=ref20;risk_raw=refvol
-    trend=robust_z(trend_raw);stress=robust_z(risk_raw)
-    rebound=robust_z(trend_raw.diff(5))
+    # Proxy only before an explicit reference has first been observed.
+    count_by_day=d.ret20.count().reindex(days)
+    proxy_trend=d.ret20.median().reindex(days).where(count_by_day>=3)
+    proxy_risk=d.vol20.median().reindex(days).where(d.vol20.count().reindex(days)>=3)
+    trend_raw=ref20.where(seen,proxy_trend)
+    risk_raw=refvol.where(seen,proxy_risk)
+    # Do not mix different benchmark histories across the first reference.
+    segment=seen.astype(int)
+    trend=div(trend_raw,risk_raw.groupby(segment).transform(lambda x:x.shift(1).rolling(60,min_periods=30).median())*np.sqrt(20)).clip(-8,8)
+    stress=risk_raw.groupby(segment).transform(robust_z)
+    rebound=trend_raw.groupby(segment).transform(lambda x:robust_z(x.diff(5)))
     day("trend_score",trend);day("stress_score",stress)
     state=_state_filter(trend,stress,rebound)
     for col in state.columns:
