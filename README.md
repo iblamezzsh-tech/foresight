@@ -68,3 +68,7 @@ Optional deep shadow expert, recorded-reward bandit, bounded local autonomous re
 
 ## Integrated research contracts
 See [integration contracts](docs/integration-contracts.md) for observed Data V3 inputs, shared cutoffs, expert catalog, reward policy, settlement audit and controlled autonomous collection. All outputs remain research-only.
+
+## Evidence-grounded cognition research
+
+[Scenario studies and adaptive fusion](docs/cognition-research.md) extend the forecast report, recorded experience and autonomous research cycle without changing primary probabilities or approving trading signals.

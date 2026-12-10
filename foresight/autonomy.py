@@ -83,6 +83,8 @@ def cycle(config):
     from .data_records import RecordStore
     settlement=settle(ledger,prices,store=RecordStore(w),cutoff=cutoff)
     attach_bandit(ledger,result,bundle,pd.Timestamp.now(tz="UTC"))
+    from .adaptive_fusion import attach as attach_fusion
+    attach_fusion(ledger,result,bundle,cutoff)
     attach_reasoning(result)
     # Primary, ordinary experts, research candidates and bandit are persisted
     # by one ledger transaction. No primary probability is modified.

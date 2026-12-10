@@ -23,6 +23,11 @@ def analyze(row):
         value=float(row["bandit_shadow"]["p_up"])
         if not math.isfinite(value) or not 0<=value<=1:raise ValueError("Invalid bandit probability")
         facts.append({"domain":"experience","source":"bandit","value":value})
+    if "adaptive_fusion" in row:
+        fusion=row["adaptive_fusion"]
+        value=float(fusion["p_up"])
+        if not math.isfinite(value) or not 0<=value<=1:raise ValueError("Invalid fusion probability")
+        facts.append({"domain":"experience","source":"adaptive_fusion","value":value})
     # Compare opinions, not independent observations; correlated experts
     # cannot be treated as independent evidence or votes of confidence.
     interval=row.get("return_interval90")
@@ -38,5 +43,9 @@ def analyze(row):
         "conclusion":"research_only"}
 
 def attach(report):
-    for row in report["forecasts"]:row["reasoning"]=analyze(row)
+    studies=report.get("scenario_research",{})
+    for row in report["forecasts"]:
+        row["reasoning"]=analyze(row)
+        row["reasoning"]["scenario_evidence"]={"scope":"market_panel_not_symbol_specific","identification":studies.get("identification","not_established"),"studies":studies.get("studies",{})}
+        row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
     return report
