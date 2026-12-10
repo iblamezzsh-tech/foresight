@@ -19,7 +19,7 @@ from .evaluation import date_scores
 from .sessions import origin_window_open, target_session
 from .stacking import date_weights
 
-SCHEMA=1
+SCHEMA=2
 NAMES=("factor","event","earnings","filing","transfer","headline","deep")
 INPUTS={"event":"news.csv","earnings":"earnings.csv","filing":"filings.csv"}
 MIN_DATES=50
@@ -174,7 +174,7 @@ def headline_predictions(model,raw,keys,observed_before=None):
     return pd.DataFrame({"symbol":[r["symbol"] for r in rows],"date":pd.to_datetime([r["origin"] for r in rows]),"p":p})
 
 def predict(state,prices,keys,raw,observed_before=None):
-    if state["schema"]!=SCHEMA:raise ValueError("Unsupported research schema")
+    if state["schema"] not in (1,SCHEMA):raise ValueError("Unsupported research schema")
     if not state["models"]:return {}
     frames,_,_=panels(prices,raw)
     out={}
