@@ -48,6 +48,17 @@ class WorldModelTests(unittest.TestCase):
             self.assertTrue(np.all(np.array(q["p05"])<=np.array(q["p50"])))
             self.assertTrue(np.all(np.array(q["p50"])<=np.array(q["p95"])))
 
+    def test_hypotheses_do_not_use_later_labels(self):
+        from foresight.hypothesis_lab import discover,evaluate
+        a=discover(self.train,self.boundary)
+        modified=self.frame.copy()
+        modified.loc[modified.label_end>=self.boundary,"target"]=1-modified.loc[modified.label_end>=self.boundary,"target"]
+        self.assertEqual(a,discover(modified,self.boundary))
+        self.assertTrue(all(x["trained_until"]<self.boundary.date().isoformat() for x in a))
+        test=self.frame[(self.frame.date>=self.boundary)&self.frame.target.notna()]
+        result=evaluate(a,test)
+        self.assertEqual(len(a),len(result))
+
     def test_refuses_early_inference(self):
         with self.assertRaises(ValueError):predict(self.model,self.train.tail(20))
 

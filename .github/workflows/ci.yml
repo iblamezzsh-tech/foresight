@@ -16,5 +16,6 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
+      - run: python -m scripts.world_model_benchmark --synthetic
       - run: python -m foresight demo --out data/demo.csv
       - run: python -m foresight run --prices data/demo.csv --journal data/demo_forecasts.jsonl

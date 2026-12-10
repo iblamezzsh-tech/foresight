@@ -152,6 +152,14 @@ def fit(prices,train,raw,cutoff,only_world=False):
             continue
         if name not in frames:
             state["status"][name]={"status":"unavailable","reason":reasons.get(name,"missing_inputs")};continue
+        if name=="neural_world":
+            # Check actual world eligibility on caller-owned keys first. A
+            # constant price fixture can support text research, but has no
+            # usable world-direction labels. Real eligible mismatches fail.
+            w=match(frames[name],train)
+            w=w.dropna(subset=[*neural_world.FEATURES,*neural_world.OUTPUTS,"target","label_end"])
+            if w.date.nunique()<neural_world.MIN_FIT_DATES+neural_world.MIN_CAL_DATES+3 or w.target.nunique()!=2:
+                state["status"][name]={"status":"unavailable","reason":"insufficient_observed_world_states"};continue
         tr=match(frames[name],train,True)
         if name=="factor":tr=tr.dropna(subset=["market_target"])
         if len(tr)<100 or tr.date.nunique()<MIN_DATES or tr.target.nunique()!=2 or (name=="factor" and tr.market_target.nunique()!=2):
@@ -281,6 +289,8 @@ def evaluate_matched(state,pred,test,primary):
                            "matched_neutral":{**evaluate(f.target,n),**date_scores(f,n)},
                            "paired_brier_vs_primary":paired_block_ci(f,p,b,3,alpha=.05/len(names)),
                            "evidence":"exploratory_matched_subset_not_promotion"})
+        if name=="neural_world" and len(f):
+            report["world_transition_metrics"]={"scope":"direction_only_in_shared_holdout","scenario_metrics":"use scripts/world_model_benchmark.py"}
         if name==information.NAME and len(f):
             from .information_validation import diagnostics
             report["reliability"]=diagnostics(f.target,p)

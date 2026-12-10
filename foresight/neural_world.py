@@ -101,7 +101,9 @@ def fit(frame):
     # weighted resampling bounds per-forecast work.
     rng=np.random.default_rng(42)
     ids=rng.choice(len(residual),size=512,replace=True,p=weight)
-    return {"schema":SCHEMA,"model":model,"x_scaler":xs,"y_scaler":ys,
+    from .hypothesis_lab import discover
+    hypotheses=discover(train,boundary)
+    return {"hypotheses":hypotheses,"schema":SCHEMA,"model":model,"x_scaler":xs,"y_scaler":ys,
             "features":cols,"residuals":residual[ids],"architecture":list(ARCH),
             "train_dates":int(train.date.nunique()),"calibration_dates":int(cal.date.nunique()),
             "train_label_end":train.label_end.max().date().isoformat(),
@@ -122,6 +124,8 @@ def predict(state,frame):
     x=_features(f,cols)
     with threadpool_limits(limits=1):
         means=state["y_scaler"].inverse_transform(state["model"].predict(state["x_scaler"].transform(x)))
+    from .hypothesis_lab import explain
+    explanations=explain(state.get("hypotheses",[]),f)
     outputs=[]
     for i,(_,r) in enumerate(f.iterrows()):
         samples=means[i]+state["residuals"]
@@ -133,6 +137,7 @@ def predict(state,frame):
         q=np.quantile(paths,[.05,.5,.95],axis=0)
         outputs.append({"symbol":r.symbol,"date":r.date,"p":float(p),
             "scenario":{"semantics":"observational_neural_transition_not_causal",
+                        "hypotheses":explanations[(r.symbol,r.date)],
                         "samples":len(end),"return_path_quantiles":{"p05":q[0].tolist(),"p50":q[1].tolist(),"p95":q[2].tolist()},
                         "expected_return":float(end.mean()),"p_loss_3pct":float((end<=-.03).mean()),
                         "p_gain_3pct":float((end>=.03).mean()),
