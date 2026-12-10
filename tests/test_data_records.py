@@ -71,3 +71,32 @@ class RecordTests(unittest.TestCase):
         d,t=origins("2024-07-03","2024-07-03")[0]
         self.assertEqual(d,"2024-07-03")
         self.assertEqual(pd.Timestamp(t).hour,18)
+
+    def test_preclose_and_holiday_bars_rejected(self):
+        with self.assertRaisesRegex(ValueError,"completed"):
+            self.ingest(batch(row(at="2024-07-03T16:00:00Z")))
+        with self.assertRaisesRegex(ValueError,"completed"):
+            self.ingest(batch(row(day="2024-07-04",at="2024-07-04T21:00:00Z")))
+    def test_row_and_batch_corruption_rejected(self):
+        self.ingest(batch(row()))
+        with self.w.connect() as db:
+            db.execute("UPDATE data_records SET value=999")
+        with self.assertRaisesRegex(ValueError,"checksum"):
+            self.store.asof("vendor",T1)
+        with self.assertRaisesRegex(ValueError,"checksum"):
+            self.store.verify()
+    def test_provider_agreement_distinguishes_source_and_missing(self):
+        from foresight.data_quality import compare
+        self.ingest(batch(row()))
+        other=row(value=100.1)
+        other[-1]="other-source"
+        with patch("foresight.data_records.utc",side_effect=lambda value=None:pd.Timestamp(T1 if value is None else value).tz_convert("UTC").isoformat(timespec="microseconds")):
+            self.store.ingest("other",batch(other))
+            self.store.ingest("copy",batch(row()))
+        _,report=compare(self.store,"vendor","other",T1)
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["independent_agreements"],1)
+        _,report=compare(self.store,"vendor","copy",T1)
+        self.assertFalse(report["passed"])
+        _,report=compare(self.store,"vendor","missing",T1)
+        self.assertEqual(report["counts"]["missing_provider"],1)

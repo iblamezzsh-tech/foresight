@@ -82,6 +82,21 @@ def normalize(data, received):
         if key not in keys:
             records.append(r)
             keys[key]=text
+    # Daily bars cannot be known before the actual exchange close, including
+    # half days and holidays. Reject a whole batch instead of guessing.
+    price_rows=[r for r in records if r["kind"]=="price"]
+    if price_rows:
+        import pandas_market_calendars as mcal
+        cal=mcal.get_calendar("NASDAQ")
+        days=sorted({r["effective_on"] for r in price_rows})
+        if (date.fromisoformat(days[-1])-date.fromisoformat(days[0])).days>36525:
+            raise ValueError("Price batch date range exceeds 100 years")
+        schedule=cal.schedule(days[0],days[-1])
+        closes={d.date().isoformat():utc(t.isoformat()) for d,t in zip(schedule.index,schedule.market_close)}
+        for r in price_rows:
+            close=closes.get(r["effective_on"])
+            if close is None or r["published_at"]<close:
+                raise ValueError("Price is not a completed NASDAQ session")
     return records
 
 
@@ -116,6 +131,9 @@ class RecordStore:
                 db.execute("BEGIN IMMEDIATE")
                 previous=db.execute("SELECT * FROM record_batches WHERE id=?",(bid,)).fetchone()
                 if previous:
+                    stored=db.execute("SELECT body FROM payloads WHERE sha=?",(raw_sha,)).fetchone()
+                    if stored is None or digest(stored[0])!=raw_sha:
+                        raise ValueError("Existing batch payload checksum mismatch")
                     return {"batch":bid,"added":0,"duplicates":len(rows),"received_at":previous["receipt"]}
                 self.w._put(db,data)
                 db.execute("INSERT INTO record_batches VALUES(?,?,?,?,?)",(bid,provider,received,raw_sha,len(rows)))
@@ -153,9 +171,9 @@ class RecordStore:
         cutoff=utc(cutoff)
         if mode not in {"observed","reconstructed"}:
             raise ValueError("Invalid evidence mode")
-        receipt=cutoff if mode=="observed" else utc(archive_cutoff)
         if mode=="reconstructed" and archive_cutoff is None:
             raise ValueError("Explicit archive cutoff required")
+        receipt=cutoff if mode=="observed" else utc(archive_cutoff)
         if cutoff>utc() or receipt>utc() or receipt<cutoff:
             raise ValueError("Invalid or future cutoff")
         max_day=pd.Timestamp(cutoff).tz_convert("America/New_York").date().isoformat()
@@ -177,12 +195,25 @@ class RecordStore:
             ) SELECT * FROM ranked WHERE rank=1 ORDER BY instrument_id,kind,metric,effective_on"""
         with closing(self.w.connect()) as db:
             f=pd.read_sql_query(sql,db,params=args)
+        # Verify selected records before they reach downstream features. The
+        # batch-level audit independently checks the original bytes and receipt.
+        for r in f.to_dict("records"):
+            row={k:r[k] for k in COLUMNS}
+            if pd.isna(row["value"]):
+                row["value"]=None
+            if digest(canonical(row).encode())!=r["row_sha"]:
+                raise ValueError("Selected record checksum mismatch")
         return f.drop(columns=["rank"])
 
     def verify(self):
         n=0
         with closing(self.w.connect()) as db:
-            for r in db.execute("SELECT * FROM data_records"):
+            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ValueError("Record foreign key violation")
+            for r in db.execute("""SELECT r.*,b.provider AS batch_provider,b.receipt AS batch_receipt
+                                   FROM data_records r JOIN record_batches b ON b.id=r.batch_id"""):
+                if r["provider"]!=r["batch_provider"] or r["received_at"]!=r["batch_receipt"] or not r["published_at"]<=r["available_at"]<=r["received_at"]:
+                    raise ValueError("Record receipt lineage mismatch")
                 row={k:r[k] for k in COLUMNS}
                 if digest(canonical(row).encode())!=r["row_sha"]:
                     raise ValueError("Record checksum mismatch")
@@ -193,4 +224,14 @@ class RecordStore:
                     raise ValueError("Record batch checksum mismatch")
                 if digest(canonical({"provider":b["provider"],"raw_sha":b["raw_sha"],"schema":2}).encode())!=b["id"]:
                     raise ValueError("Record batch manifest mismatch")
+                rows=normalize(body[0],b["receipt"])
+                if len(rows)!=b["rows"]:
+                    raise ValueError("Record batch row count mismatch")
+                for row in rows:
+                    key=tuple(row[k] for k in ("instrument_id","kind","metric","effective_on","revision"))
+                    actual=db.execute("""SELECT row_sha,received_at FROM data_records WHERE provider=?
+                        AND instrument_id=? AND kind=? AND metric=? AND effective_on=? AND revision=?""",
+                        (b["provider"],*key)).fetchone()
+                    if actual is None or actual["row_sha"]!=digest(canonical(row).encode()) or actual["received_at"]>b["receipt"]:
+                        raise ValueError("Record batch lineage mismatch")
         return {"records":n,"integrity":"ok"}

@@ -52,3 +52,16 @@ verified publication/availability metadata and action coverage, comparison
 against independent provider, live operation and out-of-sample validation
 remain required before production qualification. No automated trading,
 promotion or prospective ledger changes. SQLite backup includes both V1/V2.
+
+
+Daily price publications must be at or after the actual market close; holidays,
+incomplete sessions, preclose data and invalid timestamps are rejected.
+Feature assembly rejects inconsistent OHLC and flags unusually large moves.
+Selected record hashes and original batch payloads can be verified; feature
+manifests include the deterministic hash of the contributing record hashes.
+
+    python -m foresight data records-compare --left vendor1 --right vendor2 --cutoff ISO_TIMESTAMP --out data/reconciliation.csv
+
+Comparison distinguishes missing provider, missing value, unit mismatch,
+disagreement and declared shared source. Matching provider IDs are not
+allowed. Agreement is not a certification of independence or licensing.

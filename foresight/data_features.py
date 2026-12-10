@@ -43,7 +43,7 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
     cal=mcal.get_calendar("NASDAQ")
     history=cal.valid_days(start_date=pd.Timestamp(start)-pd.Timedelta(days=130),end_date=end)
     history=[d.date().isoformat() for d in history]
-    rows=[]; reasons={}; batch_ids=set()
+    rows=[]; reasons={}; batch_ids=set(); record_hashes=set()
     def count(k): reasons[k]=reasons.get(k,0)+1
     for day,cutoff in times:
         pos=history.index(day)
@@ -55,19 +55,33 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
         financial=store.asof(provider,cutoff,kind="financial",instruments=ids,**kwargs)
         mf=store.asof(provider,cutoff,kind="macro",instruments=macro,**kwargs) if macro else pd.DataFrame()
         for f in (membership,prices,actions,financial,mf):
-            if not f.empty: batch_ids.update(f.batch_id)
+            if not f.empty:
+                batch_ids.update(f.batch_id)
+                record_hashes.update(f.row_sha)
         for instrument in ids:
             member=membership.loc[membership.instrument_id==instrument]
             if member.empty: count("membership_unknown");continue
             if member.sort_values("effective_on").iloc[-1].value!=1: count("inactive");continue
             p=prices.loc[(prices.instrument_id==instrument)&(prices.metric=="close")]
             values=p.set_index("effective_on").value.reindex(window).astype(float)
+            observed=prices.loc[prices.instrument_id==instrument]
+            bar=observed.pivot(index="effective_on",columns="metric",values="value")
+            bar_error=False
+            if {"open","high","low","close"}.issubset(bar.columns):
+                complete=bar[["open","high","low","close"]].dropna()
+                bar_error=bool(((complete.low>complete[["open","close"]].min(axis=1)) |
+                    (complete.high<complete[["open","close"]].max(axis=1)) |
+                    (complete.low>complete.high)).any())
             active_actions=actions.loc[actions.instrument_id==instrument]
             status="ok"
             if len(window)<61 or values.isna().any():
                 status="missing_price_window"
+            elif bar_error:
+                status="inconsistent_ohlc"
             elif not active_actions.empty:
                 status="corporate_action_review_required"
+            elif (values.pct_change(fill_method=None).abs()>.5).any():
+                status="large_move_review_required"
             row={"date":day,"instrument_id":instrument,"cutoff":cutoff,"price_status":status}
             if status=="ok":
                 for lag in (1,3,5,20,60):
@@ -93,12 +107,13 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
                     age=(pd.Timestamp(day)-pd.Timestamp(record.effective_on)).days
                     row["macro:"+mid+":"+metric]=float(record.value) if age<=max_macro_age_days and pd.notna(record.value) else np.nan
             rows.append(row)
-    frame=pd.DataFrame(rows)
+    frame=pd.DataFrame(rows) if rows else pd.DataFrame(columns=["date","instrument_id","cutoff","price_status","ret1","ret3","ret5","ret20","ret60","vol20"])
     report={"schema":2,"provider":provider,"mode":mode,"archive_cutoff":archive_cutoff,
             "start":start,"end":end,"delay_minutes":delay_minutes,"instruments":ids,
             "macro_instruments":macro,"max_macro_age_days":max_macro_age_days,
             "max_financial_age_days":max_financial_age_days,"rows":len(frame),
             "session_count":len(times),"exclusions":reasons,"source_batches":sorted(batch_ids),
+            "source_rows":len(record_hashes),"source_rows_sha256":digest(canonical(sorted(record_hashes)).encode()),
             "source_certification":"not_independently_verified",
             "corporate_action_coverage":"not_certified","model_eligible":False,
             "evidence":"actual_receipt_bounded" if mode=="observed" else "provider_timestamp_reconstruction"}

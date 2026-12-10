@@ -71,6 +71,17 @@ def main(argv=None):
     fp.add_argument("--archive-cutoff")
     fp.add_argument("--delay-minutes",type=int,default=60)
     fp.add_argument("--out",required=True)
+    rc=sub.add_parser("records-compare")
+    for flag in ("left","right","cutoff","out"):
+        rc.add_argument("--"+flag,required=True)
+    rc.add_argument("--kind",default="price")
+    rc.add_argument("--metric",default="close")
+    rc.add_argument("--mode",choices=["observed","reconstructed"],default="observed")
+    rc.add_argument("--archive-cutoff")
+    rc.add_argument("--start")
+    rc.add_argument("--end")
+    rc.add_argument("--rtol",type=float,default=.005)
+    rc.add_argument("--atol",type=float,default=0)
     sub.add_parser("records-verify")
     sub.add_parser("health")
     sub.add_parser("verify")
@@ -153,7 +164,7 @@ def main(argv=None):
             result.update(rows=len(f),export_sha=digest(data),evidence=evidence)
             atomic_write(args.out,data)
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
-        elif args.command in ("records-import","records-asof","records-verify","features"):
+        elif args.command in ("records-import","records-asof","records-verify","records-compare","features"):
             from .data_records import RecordStore
             from .data_intelligence import canonical,digest
             store=RecordStore(w)
@@ -166,6 +177,11 @@ def main(argv=None):
                     f=store.asof(args.provider,args.cutoff,mode=args.mode,archive_cutoff=args.archive_cutoff)
                     result={"mode":args.mode,"cutoff":args.cutoff,"archive_cutoff":args.archive_cutoff,
                             "rows":len(f),"source_certification":"not_independently_verified"}
+                elif args.command=="records-compare":
+                    from .data_quality import compare
+                    f,result=compare(store,args.left,args.right,args.cutoff,kind=args.kind,metric=args.metric,
+                        mode=args.mode,archive_cutoff=args.archive_cutoff,start=args.start,end=args.end,
+                        rtol=args.rtol,atol=args.atol)
                 else:
                     from .data_features import feature_panel,quality_gate
                     f,result=feature_panel(store,args.provider,args.instruments,args.start,args.end,
