@@ -29,6 +29,7 @@ from .unified import fit_unified, forecast as unified_forecast, score as unified
 from .online import candidates as online_candidates, choose as choose_online, extract as extract_online, forecast_replay
 from .diagnostics import grouped_sensitivity
 from .temporal import fit_temporal
+from . import cognitive_core as cognition
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -144,6 +145,17 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     if online_policy!="static":
         early_cal,*_=extract_online(replay_frame,replays[online_policy],early)
         late_cal,*_=extract_online(replay_frame,replays[online_policy],late)
+    from . import research_hub as research
+    shadow=raw=hashes=cognitive=None
+    research_test={}
+    if horizon==3:
+        raw,hashes=research.inputs(research_dir)
+        shadow=research.fit(prices,train,raw,cal_start,only_world=research_dir is None)
+        cal_pred=research.predict(shadow,prices,cal,raw)
+        cognitive=cognition.fit(early,late,early_cal,late_cal,cal_pred,cal_pred,horizon)
+        early_cal,_=cognition.apply(cognitive,early,early_cal,cal_pred)
+        late_cal,_=cognition.apply(cognitive,late,late_cal,cal_pred)
+        research_test=research.predict(shadow,prices,test,raw)
     unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
@@ -170,7 +182,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     from .intelligence import expert_predictions
     expert_test,_=expert_predictions(bundle,test)
     static_test_p,_=probability(bundle,test)
-    p,spread,_,_=forecast_replay(bundle,data,test)
+    reference_p,spread,_,_=forecast_replay(bundle,data,test)
+    p,_=cognition.apply(cognitive,test,reference_p,research_test)
     joint=unified_forecast(unified,test,p,horizon)
     q,mean=joint["q"],joint["mean"]
     baseline=baseline_predictions(base_state,test)
@@ -254,19 +267,20 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     if pit_contract is not None:
         report["pit_data"]={"contract":pit_contract,"manifest":pit_manifest,
                             "coverage":{k:coverage(v) for k,v in (("train",train),("calibration",cal),("test",test))}}
-    from . import research_hub as research
     report["research"]=research.catalog("three_session_only" if horizon!=3 else "research_not_requested")
-    if horizon==3:
-        raw,hashes=research.inputs(research_dir)
-        shadow=research.fit(prices,train,raw,cal_start,only_world=research_dir is None)
+    if shadow is not None:
         bundle["research_shadow"]=shadow
         bundle["research_input_hashes"]=hashes
-        # Research artifacts have distinct identities; primary probabilities are unchanged.
+        bundle["cognitive_core"]=cognitive
         bundle["model_id"]=hashlib.sha256(json.dumps({"primary":bundle["model_id"],"research_schema":research.SCHEMA,
-            "inputs":hashes},sort_keys=True).encode()).hexdigest()[:24]
+            "inputs":hashes,"cognitive_core":cognitive},sort_keys=True).encode()).hexdigest()[:24]
         report["model_id"]=bundle["model_id"]
-        report["research"]=research.evaluate_matched(shadow,research.predict(shadow,prices,test,raw),test,p)
+        report["research"]=research.evaluate_matched(shadow,research_test,test,reference_p)
         report["research"]["input_hashes"]=hashes
+        report["cognitive_core"]={**cognitive,"holdout_integrated":evaluate(test.target,p),
+            "holdout_reference":evaluate(test.target,reference_p),
+            "holdout_paired_brier":paired_block_ci(test,p,reference_p,horizon),
+            "holdout_scope":"evaluation_only_never_policy_selection"}
     if not registry:
         report["evidence"]["passed"]=False
         report["evidence"]["reason"]="unregistered_experiment"
@@ -277,24 +291,26 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             report["evidence"]["passed"]=False
             report["evidence"]["reason"]="reused_holdout"
             bundle["historical_evidence"]=False
-    report.update(forecast_panel(bundle,data))
-    from .clock import observation_cutoff
-    cut=observation_cutoff(report["forecast_as_of"],observed_before)
-    report["observation_cutoff"]=cut.isoformat()
+    cut=observation_cutoff(data.date.max().date().isoformat(),observed_before)
+    live_pred={}
     if "research_shadow" in bundle:
         keys=data.loc[data.date==data.date.max(),["symbol","date"]]
-        research.attach(report,shadow,research.predict(shadow,prices,keys,raw,cut))
+        live_pred=research.predict(shadow,prices,keys,raw,cut)
+    report.update(forecast_panel(bundle,data,live_pred))
+    report["observation_cutoff"]=cut.isoformat()
+    if "research_shadow" in bundle:research.attach(report,shadow,live_pred)
     from .reasoning import attach as attach_reasoning
     return attach_reasoning(report)
 
-def forecast_panel(bundle,data):
+def forecast_panel(bundle,data,research_pred=None):
     latest_date=data.date.max()
     latest=data.loc[data.date==latest_date].dropna(subset=["ret60","vol20"])
     if latest.empty:
         raise ValueError("No current observations with sufficient history")
     if latest_date<=pd.Timestamp(bundle["calibrated_until"]):
         raise ValueError("Cannot forecast before model calibration labels mature")
-    p,spread,online_weights,matured=forecast_replay(bundle,data,latest)
+    reference_p,spread,online_weights,matured=forecast_replay(bundle,data,latest)
+    p,cognitive_details=cognition.apply(bundle.get("cognitive_core"),latest,reference_p,research_pred or {})
     joint=unified_forecast(bundle["unified"],latest,p,bundle["horizon"])
     q,mean=joint["q"],joint["mean"]
     end=target_session(latest_date,bundle["horizon"]).date().isoformat()
@@ -346,11 +362,13 @@ def forecast_panel(bundle,data):
                     "return_interval90":[float(q[i,0]),float(q[i,2])],
                     "model_disagreement":float(spread[i]),"regime":row.regime,"support":s,
                     "development_probability_bin":empirical,
-                    "sensitivity":sensitivity(bundle,latest.iloc[[i]],p[i]) if online_weights is None else sensitivity({**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],p[i]),
+                    "sensitivity":sensitivity(bundle,latest.iloc[[i]],reference_p[i]) if online_weights is None else sensitivity({**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],reference_p[i]),
+                    "sensitivity_scope":"reference_core_only",
                     "group_sensitivity":grouped_sensitivity(bundle if online_weights is None else {**bundle,"stack_weights":online_weights[i],"calibration_policy":"identity"},latest.iloc[[i]],p[i]),
                     "online_policy":bundle["online_policy"],"online_weights":online_weights[i] if online_weights is not None else None,
                     "matured_feedback_cohorts":int(matured[i]) if matured is not None else None,
                     "status":"abstain" if reasons else "research_signal","abstention_reasons":reasons})
+        if cognitive_details[i] is not None:out[-1]["cognitive_core"]=cognitive_details[i]
     from .causal_research import study
     scenarios=study(data,latest_date,bundle["horizon"])
     return {"forecast_as_of":latest_date.date().isoformat(),"forecasts":out,"scenario_research":scenarios,
@@ -380,19 +398,22 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
             raise ValueError("Registered model uses a different engine version; retain its original environment")
         if cols!=bundle["features"]:
             raise ValueError("Feature schema differs from registered model")
-        report={"version":bundle["version"],"model_id":bundle["model_id"],
-                "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data)}
         from .clock import observation_cutoff
-        cut=observation_cutoff(report["forecast_as_of"],observed_before)
-        report["observation_cutoff"]=cut.isoformat()
-        if pit_manifest is not None:report["pit_data"]={"contract":bundle["pit_contract"],"manifest":pit_manifest}
+        cut=observation_cutoff(data.date.max().date().isoformat(),observed_before)
         from . import research_hub as research
-        report["research"]=research.catalog("no_registered_shadow_models")
+        pred={};raw=hashes=shadow=None
         if "research_shadow" in bundle:
             raw,hashes=research.inputs(research_dir)
             shadow=bundle["research_shadow"]
             keys=data.loc[data.date==data.date.max(),["symbol","date"]]
             pred=research.predict(shadow,prices,keys,raw,cut)
+        report={"version":bundle["version"],"model_id":bundle["model_id"],
+                "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data,pred)}
+        if "cognitive_core" in bundle:report["cognitive_core"]=bundle["cognitive_core"]
+        report["observation_cutoff"]=cut.isoformat()
+        if pit_manifest is not None:report["pit_data"]={"contract":bundle["pit_contract"],"manifest":pit_manifest}
+        report["research"]=research.catalog("no_registered_shadow_models")
+        if "research_shadow" in bundle:
             report["research"]={"schema":research.SCHEMA,"mode":"shadow_only","experts":shadow["status"],"input_hashes":hashes}
             research.attach(report,shadow,pred)
         from .reasoning import attach as attach_reasoning

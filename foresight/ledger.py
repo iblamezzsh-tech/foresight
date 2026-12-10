@@ -89,6 +89,16 @@ def record(path,report,bundle):
                 if target!=f["target_session"] or f["as_of"]!=latest:
                     raise ValueError("Invalid forecast horizon or origin")
                 entries=[(bundle["model_id"],f["p_up"],f["status"],"model")]
+                if "cognitive_core" in bundle:
+                    from .cognitive_core import validate as validate_cognition
+                    ref=validate_cognition(f,bundle["cognitive_core"])
+                    entries.append((bundle["model_id"]+":policy:reference_core_v1",ref,"research","research"))
+                    detail=json.dumps(bundle["cognitive_core"],sort_keys=True,allow_nan=False)
+                    key=(bundle["model_id"],latest,"cognitive_core_v1")
+                    action=bundle["cognitive_core"]["policy"]
+                    prev=db.execute("SELECT action,details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",key).fetchone()
+                    if prev is not None and prev!=(action,detail):raise ValueError("Attempted cognitive policy revision")
+                    if prev is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,action,detail))
                 for name,p in f.get("baseline_probabilities",{}).items():
                     if name not in ("neutral","historical","ticker_prior","momentum","trailing_frequency"):
                         raise ValueError("Unknown baseline")

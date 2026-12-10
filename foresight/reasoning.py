@@ -9,6 +9,8 @@ def analyze(row):
     p=float(row["p_up"])
     if not math.isfinite(p) or not 0<=p<=1:raise ValueError("Invalid primary probability")
     facts=[{"domain":"market","source":"primary","value":p}]
+    if "cognitive_core" in row:
+        facts.append({"domain":"market","source":"reference_core","value":row["cognitive_core"]["reference_p"]})
     from .expert_catalog import DOMAINS as domains, shadow_value
     missing=[]; values=[]
     for name,domain in domains.items():
@@ -52,6 +54,7 @@ def attach(report):
     for row in report["forecasts"]:
         row["reasoning"]=analyze(row)
         row["reasoning"]["scenario_evidence"]={"scope":"market_panel_not_symbol_specific","identification":studies.get("identification","not_established"),"studies":studies.get("studies",{})}
+        if "cognitive_core" in row:row["reasoning"]["active_cognition"]=row["cognitive_core"]
         row["reasoning"]["experience_policy"]=report.get("adaptive_fusion",{}).get("status","no_prospective_ledger")
         if "neural_world_scenarios" in row:
             row["reasoning"]["world_simulation"]={"source":"neural_world","scope":"joint_empirical_residual_scenarios","scenarios":row["neural_world_scenarios"]}
