@@ -29,6 +29,9 @@ def demo():
 
 def main():
     import sys
+    if len(sys.argv)>1 and sys.argv[1]=="autonomous":
+        from .autonomy import main as autonomous_main
+        return autonomous_main(sys.argv[2:])
     if len(sys.argv)>1 and sys.argv[1]=="data":
         from .data_cli import main as data_main
         return data_main(sys.argv[2:])

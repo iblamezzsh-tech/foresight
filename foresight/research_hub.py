@@ -12,14 +12,15 @@ import pandas as pd
 from . import factor_research as factor, event_research as event
 from . import earnings_research as earnings, filing_reaction as filing
 from . import transfer, headlines, information_v2 as information
+from .deep import fit_deep, predict_deep
 from .context import split_context
 from .prediction import evaluate, paired_block_ci
 from .evaluation import date_scores
 from .sessions import origin_window_open, target_session
 from .stacking import date_weights
 
-SCHEMA=1
-NAMES=("factor","event","earnings","filing","transfer","headline")
+SCHEMA=2
+NAMES=("factor","event","earnings","filing","transfer","headline","deep")
 INPUTS={"event":"news.csv","earnings":"earnings.csv","filing":"filings.csv"}
 MIN_DATES=50
 
@@ -85,6 +86,7 @@ def panels(prices,raw):
     base=factor.factor_panel(pd.concat([targets,q],ignore_index=True))
     base=base.dropna(subset=["beta60","resid_vol20","m_vol20","m_ret1"])
     frames["factor"]=base
+    frames["deep"]=base
     start,end=targets.date.min(),targets.date.max()
     for name in INPUTS:
         if name not in raw:
@@ -152,10 +154,15 @@ def fit(prices,train,raw,cutoff):
         elif name=="event":model=event.fit(tr)
         elif name=="earnings":model={n:earnings.fit(tr,c) for n,c in (("price",earnings.BASE),("earnings",earnings.EARN),("joint",earnings.BASE+earnings.EARN))}
         elif name=="filing":model=earnings.fit(tr,earnings.BASE+filing.EXTRA)
+        elif name=="deep":
+            model=fit_deep(tr)
+            if model is None:
+                state["status"][name]={"status":"unavailable","reason":"insufficient_deep_training"};continue
         else:model=transfer.fit(tr,cols)
         state["models"][name]=model
         state["status"][name]={"status":"trained_shadow","train_rows":len(tr),"train_dates":int(tr.date.nunique()),
                                 "train_label_end":tr.label_end.max().date().isoformat()}
+        if name=="deep":state["status"][name].update(architecture=model["architecture"],converged=model["converged"],iterations=model["iterations"])
     if information.NAME in raw:
         frame=information.panel(raw[information.NAME],train)
         tr=frame.merge(train[["symbol","date","target","label_end"]],on=["symbol","date"],validate="one_to_one") if not frame.empty else frame.assign(target=pd.Series(dtype=float))
@@ -187,7 +194,7 @@ def headline_predictions(model,raw,keys,observed_before=None):
     return pd.DataFrame({"symbol":[r["symbol"] for r in rows],"date":pd.to_datetime([r["origin"] for r in rows]),"p":p})
 
 def predict(state,prices,keys,raw,observed_before=None):
-    if state["schema"]!=SCHEMA:raise ValueError("Unsupported research schema")
+    if state["schema"] not in (1,SCHEMA):raise ValueError("Unsupported research schema")
     if not state["models"]:return {}
     frames,_,_=panels(prices,raw)
     out={}
@@ -211,6 +218,7 @@ def predict(state,prices,keys,raw,observed_before=None):
         elif name=="event":p=event.predict(model,f)["joint"]
         elif name=="earnings":p=model["joint"].predict_proba(f[earnings.BASE+earnings.EARN])[:,1]
         elif name=="filing":p=model.predict_proba(f[earnings.BASE+filing.EXTRA])[:,1]
+        elif name=="deep":p=predict_deep(model,f)
         else:p=transfer.predict(model,f)["ensemble_shrink"]
         if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid research probability")
         out[name]=f[["symbol","date"]].assign(p=p)
@@ -220,9 +228,9 @@ def evaluate_matched(state,pred,test,primary):
     result=catalog()
     reference=test[["symbol","date","target"]].copy()
     reference["primary"]=primary
-    names=tuple(state["status"])
+    names=tuple(dict.fromkeys((*NAMES,*state["status"])))
     for name in names:
-        report={**state["status"][name],"weight":0.}
+        report={**state["status"].get(name,{"status":"unavailable","reason":"older_research_schema"}),"weight":0.}
         f=reference.merge(pred.get(name,pd.DataFrame(columns=["symbol","date","p"])),on=["symbol","date"],how="inner",validate="one_to_one") if name in pred else reference.iloc[:0]
         report.update({"test_rows":len(f),"coverage":len(f)/len(reference) if len(reference) else 0.})
         if len(f):

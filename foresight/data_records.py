@@ -17,7 +17,7 @@ from .data_intelligence import Warehouse, utc, canonical, digest
 
 COLUMNS = ("instrument_id","kind","metric","effective_on","published_at",
            "available_at","revision","value","unit","source_id")
-KINDS = {"price","membership","action","macro","financial"}
+KINDS = {"price","membership","action","macro","financial","coverage"}
 PRICE_METRICS = {"close","open","high","low","volume","adjustment_factor"}
 ACTION_METRICS = {"split_ratio","cash_dividend"}
 IDENT = re.compile(r"^[A-Za-z0-9_.:/-]{1,160}$")
@@ -51,7 +51,7 @@ def normalize(data, received):
             raise ValueError("Publication/availability/receipt ordering violated")
         if r["kind"] not in KINDS:
             raise ValueError("Unsupported record kind")
-        if r["kind"] in {"price","macro","financial"} and r["effective_on"] > pd.Timestamp(r["published_at"]).date().isoformat():
+        if r["kind"] in {"price","macro","financial","coverage"} and r["effective_on"] > pd.Timestamp(r["published_at"]).date().isoformat():
             raise ValueError("Observation cannot precede effective date")
         if not re.fullmatch(r"[0-9]{1,9}",raw["revision"]):
             raise ValueError("Invalid revision")
@@ -70,6 +70,8 @@ def normalize(data, received):
                 raise ValueError("Invalid price unit; V2 contract is USD equities")
         if r["kind"]=="membership" and (r["metric"]!="active" or r["unit"]!="boolean" or v not in (0.,1.)):
             raise ValueError("Membership requires explicit active/inactive value")
+        if r["kind"]=="coverage" and (r["metric"] not in {"raw_close","corporate_actions"} or r["unit"]!="boolean" or v not in (0.,1.)):
+            raise ValueError("Coverage requires explicit boolean and supported metric")
         if r["kind"]=="action":
             if r["metric"] not in ACTION_METRICS or v is None or (v<=0 if r["metric"]=="split_ratio" else v<0):
                 raise ValueError("Invalid corporate action")
@@ -84,7 +86,7 @@ def normalize(data, received):
             keys[key]=text
     # Daily bars cannot be known before the actual exchange close, including
     # half days and holidays. Reject a whole batch instead of guessing.
-    price_rows=[r for r in records if r["kind"]=="price"]
+    price_rows=[r for r in records if r["kind"] in {"price","coverage"}]
     if price_rows:
         import pandas_market_calendars as mcal
         cal=mcal.get_calendar("NASDAQ")
@@ -117,6 +119,7 @@ class RecordStore:
                 PRIMARY KEY(provider,instrument_id,kind,metric,effective_on,revision));
             CREATE INDEX IF NOT EXISTS record_query ON data_records(provider,kind,instrument_id,effective_on,available_at,received_at);
             CREATE INDEX IF NOT EXISTS record_batch_lookup ON data_records(batch_id);
+            CREATE INDEX IF NOT EXISTS record_effective_lookup ON data_records(provider,kind,effective_on,instrument_id);
             """)
 
     def ingest(self,provider,data):
@@ -137,12 +140,25 @@ class RecordStore:
                     return {"batch":bid,"added":0,"duplicates":len(rows),"received_at":previous["receipt"]}
                 self.w._put(db,data)
                 db.execute("INSERT INTO record_batches VALUES(?,?,?,?,?)",(bid,provider,received,raw_sha,len(rows)))
+                # One set-based lookup for the batch, rather than one SQL
+                # round trip per row. The transaction fences concurrent writers.
+                db.execute("""CREATE TEMP TABLE incoming_keys(
+                    instrument_id TEXT,kind TEXT,metric TEXT,effective_on TEXT,
+                    PRIMARY KEY(instrument_id,kind,metric,effective_on)) WITHOUT ROWID""")
+                keys={(r["instrument_id"],r["kind"],r["metric"],r["effective_on"]) for r in rows}
+                db.executemany("INSERT INTO incoming_keys VALUES(?,?,?,?)",sorted(keys))
+                from collections import defaultdict
+                previous_by_key=defaultdict(list)
+                for p in db.execute("""SELECT r.instrument_id,r.kind,r.metric,r.effective_on,
+                    r.revision,r.available_at,r.row_sha,r.unit FROM incoming_keys k
+                    JOIN data_records r ON r.provider=? AND r.instrument_id=k.instrument_id
+                    AND r.kind=k.kind AND r.metric=k.metric AND r.effective_on=k.effective_on""",(provider,)):
+                    previous_by_key[tuple(p[k] for k in ("instrument_id","kind","metric","effective_on"))].append(dict(p))
+                inserts=[]
                 for r in sorted(rows,key=lambda x:(x["instrument_id"],x["kind"],x["metric"],x["effective_on"],x["revision"])):
                     h=digest(canonical(r).encode())
-                    key=(provider,r["instrument_id"],r["kind"],r["metric"],r["effective_on"])
-                    prior=db.execute("""SELECT revision,available_at,row_sha,unit FROM data_records WHERE
-                        provider=? AND instrument_id=? AND kind=? AND metric=? AND effective_on=?
-                        ORDER BY revision""",key).fetchall()
+                    key=tuple(r[k] for k in ("instrument_id","kind","metric","effective_on"))
+                    prior=previous_by_key[key]
                     duplicate=next((p for p in prior if p["revision"]==r["revision"]),None)
                     if duplicate:
                         if duplicate["row_sha"]!=h:
@@ -151,17 +167,19 @@ class RecordStore:
                     for p in prior:
                         if p["unit"]!=r["unit"] or (p["revision"]<r["revision"] and p["available_at"]>r["available_at"]) or (p["revision"]>r["revision"] and p["available_at"]<r["available_at"]):
                             raise ValueError("Revision order or unit conflict")
-                    db.execute("INSERT INTO data_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (*key,r["revision"],r["published_at"],r["available_at"],received,
-                         r["value"],r["unit"],r["source_id"],bid,h))
-                    added+=1
+                    inserts.append((provider,*key,r["revision"],r["published_at"],r["available_at"],received,
+                                    r["value"],r["unit"],r["source_id"],bid,h))
+                    prior.append({"revision":r["revision"],"available_at":r["available_at"],
+                                  "row_sha":h,"unit":r["unit"]})
+                db.executemany("INSERT INTO data_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",inserts)
+                added=len(inserts)
             return {"batch":bid,"added":added,"duplicates":len(rows)-added,"received_at":received}
         except (ValueError,TypeError,OverflowError) as exc:
             self.w.failure("records:"+provider,provider,type(exc).__name__,data)
             raise
 
     def asof(self,provider,cutoff,*,mode="observed",archive_cutoff=None,kind=None,
-             start=None,end=None,instruments=None):
+             start=None,end=None,instruments=None,_connection=None):
         """Latest available revision for each logical observation.
 
         Observed mode enforces actual receipt <= cutoff. Reconstruction mode
@@ -192,18 +210,25 @@ class RecordStore:
         sql="""WITH ranked AS (
             SELECT *,ROW_NUMBER() OVER(PARTITION BY instrument_id,kind,metric,effective_on
                 ORDER BY revision DESC) AS rank FROM data_records WHERE """+" AND ".join(where)+"""
-            ) SELECT * FROM ranked WHERE rank=1 ORDER BY instrument_id,kind,metric,effective_on"""
-        with closing(self.w.connect()) as db:
-            f=pd.read_sql_query(sql,db,params=args)
+            ) SELECT ranked.*,b.provider AS batch_provider,b.receipt AS batch_receipt
+            FROM ranked LEFT JOIN record_batches b ON ranked.batch_id=b.id
+            WHERE rank=1 ORDER BY instrument_id,kind,metric,effective_on"""
+        if _connection is None:
+            with closing(self.w.connect()) as db:
+                f=pd.read_sql_query(sql,db,params=args)
+        else:
+            f=pd.read_sql_query(sql,_connection,params=args)
         # Verify selected records before they reach downstream features. The
         # batch-level audit independently checks the original bytes and receipt.
         for r in f.to_dict("records"):
+            if r["provider"]!=r["batch_provider"] or r["received_at"]!=r["batch_receipt"] or not r["published_at"]<=r["available_at"]<=r["received_at"]:
+                raise ValueError("Selected record receipt lineage mismatch")
             row={k:r[k] for k in COLUMNS}
             if pd.isna(row["value"]):
                 row["value"]=None
             if digest(canonical(row).encode())!=r["row_sha"]:
                 raise ValueError("Selected record checksum mismatch")
-        return f.drop(columns=["rank"])
+        return f.drop(columns=["rank","batch_provider","batch_receipt"])
 
     def verify(self):
         n=0

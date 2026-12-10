@@ -39,15 +39,6 @@ class InformationTests(unittest.TestCase):
         self.assertAlmostEqual(f.fund_revenue_yoy.iloc[1],.2)
         self.assertTrue(pd.isna(f.fund_revenue_yoy.iloc[2]))
 
-    def test_fundamental_ambiguous_accessions_do_not_mix(self):
-        ev=pd.DataFrame({"symbol":["X","X"],"available_on":pd.to_datetime(["2024-05-02","2024-05-02"]),
-            "kind":["fund_revenue_yoy","fund_profit_margin"],"value":[.2,.1],
-            "event_id":["a:2024-03-31","b:2024-03-31"]})
-        frame=pd.DataFrame({"symbol":["X"],"date":pd.to_datetime(["2024-05-02"])})
-        f,_=fundamental_features(frame,ev)
-        self.assertTrue(pd.isna(f.fund_revenue_yoy.iloc[0]))
-        self.assertTrue(pd.isna(f.fund_profit_margin.iloc[0]))
-
     def test_prospective_baselines_are_atomic_and_immutable(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as tmp:

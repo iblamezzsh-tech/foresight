@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS outcomes(
  PRIMARY KEY(model_id,symbol,origin,horizon),
  FOREIGN KEY(model_id,symbol,origin,horizon) REFERENCES forecasts(model_id,symbol,origin,horizon)
 );
+CREATE TABLE IF NOT EXISTS policy_decisions(
+ model_id TEXT NOT NULL, origin TEXT NOT NULL, policy TEXT NOT NULL,
+ action TEXT NOT NULL, details TEXT NOT NULL,
+ PRIMARY KEY(model_id,origin,policy)
+);
+CREATE TRIGGER IF NOT EXISTS immutable_policy_update BEFORE UPDATE ON policy_decisions BEGIN SELECT RAISE(ABORT,'immutable'); END;
+CREATE TRIGGER IF NOT EXISTS immutable_policy_delete BEFORE DELETE ON policy_decisions BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_f_update BEFORE UPDATE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_f_delete BEFORE DELETE ON forecasts BEGIN SELECT RAISE(ABORT,'immutable'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_o_update BEFORE UPDATE ON outcomes BEGIN SELECT RAISE(ABORT,'immutable'); END;
@@ -57,6 +64,7 @@ def record(path,report,bundle):
     baseline_inserted=0
     expert_inserted=0
     research_inserted=0
+    bandit_inserted=0
     try:
         with db:
             for f in report["forecasts"]:
@@ -76,13 +84,29 @@ def record(path,report,bundle):
                     from .research_hub import NAMES
                     from .information_v2 import NAME as INFORMATION_NAME
                     for name,entry in f["research_experts"].items():
-                        if name not in (*NAMES, INFORMATION_NAME) or entry["weight"]!=0:
+                        if name not in (*NAMES,INFORMATION_NAME) or entry["weight"]!=0:
                             raise ValueError("Invalid shadow research expert")
                         if entry["status"]=="unavailable" and entry["p_up"] is None:
                             continue
                         if entry["status"]!="shadow_prediction" or entry["p_up"] is None:
                             raise ValueError("Invalid shadow research status")
                         entries.append((bundle["model_id"]+":research:"+name,entry["p_up"],"research","research"))
+                if "bandit_shadow" in f:
+                    b=f["bandit_shadow"]
+                    from .bandit import POLICY
+                    action=b["action"]
+                    source=(f.get("research_experts",{}).get("deep",{}).get("p_up") if action=="deep" else f.get("expert_probabilities",{}).get(action))
+                    if b["policy"]!=POLICY or b["weight"]!=0 or source is None or b["p_up"]!=source:
+                        raise ValueError("Invalid bandit shadow")
+                    policy=report.get("bandit",{})
+                    if policy.get("policy")!=POLICY or policy.get("action")!=action:
+                        raise ValueError("Missing consistent policy provenance")
+                    detail=json.dumps(policy,sort_keys=True,allow_nan=False)
+                    key=(bundle["model_id"],latest,POLICY)
+                    prev=db.execute("SELECT action,details FROM policy_decisions WHERE model_id=? AND origin=? AND policy=?",key).fetchone()
+                    if prev is not None and prev!=(action,detail):raise ValueError("Attempted policy revision")
+                    if prev is None:db.execute("INSERT INTO policy_decisions VALUES(?,?,?,?,?)",(*key,action,detail))
+                    entries.append((bundle["model_id"]+":policy:"+POLICY,b["p_up"],"research","bandit"))
                 for mid,p,status,category in entries:
                     key=(mid,f["symbol"],latest,bundle["horizon"])
                     current=(p,f["reference_close"],target,status)
@@ -98,10 +122,11 @@ def record(path,report,bundle):
                     if category=="baseline": baseline_inserted+=1
                     elif category=="expert": expert_inserted+=1
                     elif category=="research": research_inserted+=1
+                    elif category=="bandit": bandit_inserted+=1
                     else: inserted+=1
     finally:
         db.close()
-    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"origin":latest}
+    return {"inserted":inserted,"baseline_inserted":baseline_inserted,"expert_inserted":expert_inserted,"research_inserted":research_inserted,"bandit_inserted":bandit_inserted,"origin":latest}
 
 def settle(path,prices):
     validate_sessions(prices)

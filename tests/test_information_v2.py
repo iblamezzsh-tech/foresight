@@ -109,6 +109,36 @@ class InformationV2Tests(unittest.TestCase):
         missing=hub.fit(prices,train,{info.NAME:[]},cutoff)
         self.assertNotIn(info.NAME,missing["models"])
 
+    def test_information_ledger_integration_and_zero_weight(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from foresight.ledger import record as record_forecasts, connect
+        from foresight.research_hub import attach, evaluate_matched, NAMES, SCHEMA
+        from foresight.sessions import target_session
+        origin="2024-07-02"
+        keys=pd.DataFrame({"symbol":["X"],"date":pd.to_datetime([origin]),"target":[1]})
+        state={"schema":SCHEMA,"models":{},"status":{info.NAME:{"status":"trained_shadow"}}}
+        predictions={info.NAME:keys[["symbol","date"]].assign(p=.61)}
+        forecast={"symbol":"X","as_of":origin,"target_session":target_session(origin,3).date().isoformat(),
+                  "reference_close":100.,"p_up":.55,"status":"abstain"}
+        report={"forecast_as_of":origin,"forecasts":[forecast]}
+        attach(report,state,predictions)
+        self.assertEqual(forecast["p_up"],.55)
+        self.assertEqual(forecast["research_experts"][info.NAME]["weight"],0.)
+        self.assertIn("deep",forecast["research_experts"])
+        self.assertIn(info.NAME,evaluate_matched(state,predictions,keys,np.array([.55]))["experts"])
+        bundle={"synthetic":False,"holdout_end":"2024-06-01","model_id":"m","horizon":3}
+        with TemporaryDirectory() as root, patch("foresight.ledger.latest_completed",return_value=pd.Timestamp(origin)), patch("foresight.ledger.origin_window_open",return_value=True):
+            path=Path(root)/"ledger.db"
+            result=record_forecasts(path,report,bundle)
+            self.assertEqual(result["research_inserted"],1)
+            with connect(path) as db:
+                self.assertEqual(db.execute("SELECT p FROM forecasts WHERE model_id=?",("m:research:"+info.NAME,)).fetchone()[0],.61)
+            forecast["research_experts"][info.NAME]["weight"]=.1
+            with self.assertRaises(ValueError):
+                record_forecasts(path,report,bundle)
+
     def test_challenger_fit_and_unseen_text(self):
         rows = []
         for i,d in enumerate(pd.date_range("2020-01-01",periods=120)):
