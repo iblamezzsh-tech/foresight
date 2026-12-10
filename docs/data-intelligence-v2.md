@@ -65,3 +65,9 @@ manifests include the deterministic hash of the contributing record hashes.
 Comparison distinguishes missing provider, missing value, unit mismatch,
 disagreement and declared shared source. Matching provider IDs are not
 allowed. Agreement is not a certification of independence or licensing.
+
+## Observed incremental market capture
+
+`python -m foresight data capture-market --mapping data/instruments.json` requests the latest completed session. The mapping JSON must explicitly map each uppercase ticker to a stable instrument ID. Optional inclusive `--start`/`--end` allow backfill and revision review. Original V1 market responses are archived; V2 raw OHLCV and nonzero corporate actions are appended only when changed. Publication/availability use actual receipt as a conservative upper bound (not vendor publication timestamps), so historical backfills cannot appear in earlier forecasts. Membership is never inferred, and disappearing previously recorded corporate actions require reconciliation. Yahoo remains research-only. Run via an external scheduler if desired; the repository does not install a scheduler automatically.
+
+For a quarterly financial margin, both financial facts must share the same source ID ending in `:YYYY-MM-DD` (the explicit fiscal interval start), the same effective end and USD unit; the interval must be 75–105 days. Other intervals or ambiguous source IDs produce no derived margin.

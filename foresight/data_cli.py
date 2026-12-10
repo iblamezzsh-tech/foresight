@@ -52,6 +52,10 @@ def main(argv=None):
     ff.add_argument("dataset")
     ff.add_argument("--cutoff",required=True)
     ff.add_argument("--out",required=True)
+    cm=sub.add_parser("capture-market")
+    cm.add_argument("--mapping",required=True,help="JSON ticker-to-stable-ID mapping")
+    cm.add_argument("--start")
+    cm.add_argument("--end")
     ri=sub.add_parser("records-import")
     ri.add_argument("--provider",required=True)
     ri.add_argument("--file",required=True)
@@ -164,6 +168,9 @@ def main(argv=None):
             result.update(rows=len(f),export_sha=digest(data),evidence=evidence)
             atomic_write(args.out,data)
             atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
+        elif args.command=="capture-market":
+            from .data_capture import capture_market
+            result=capture_market(w,json.loads(Path(args.mapping).read_text()),start=args.start,end=args.end)
         elif args.command in ("records-import","records-asof","records-verify","records-compare","features"):
             from .data_records import RecordStore
             from .data_intelligence import canonical,digest

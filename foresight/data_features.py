@@ -100,7 +100,17 @@ def feature_panel(store,provider,instruments,start,end,*,mode="observed",archive
                     metrics=_latest(same)
                     rev,profit=metrics.get("revenue"),metrics.get("net_income")
                     if rev is not None and profit is not None and rev.source_id==profit.source_id and rev.unit==profit.unit=="USD" and pd.notna(rev.value) and pd.notna(profit.value) and rev.value>0:
-                        row["financial_margin"]=float(profit.value/rev.value)
+                        # An end date alone is not a fiscal interval. Require
+                        # explicit start date in the common accession identity.
+                        from datetime import date
+                        try:
+                            fiscal_start=date.fromisoformat(rev.source_id.rsplit(":",1)[1])
+                            fiscal_end=date.fromisoformat(period)
+                        except (IndexError,ValueError):
+                            pass
+                        else:
+                            if 75<=(fiscal_end-fiscal_start).days<=105:
+                                row["financial_margin"]=float(profit.value/rev.value)
             for mid in macro:
                 m=mf.loc[mf.instrument_id==mid] if not mf.empty else mf
                 for metric,record in _latest(m).items():

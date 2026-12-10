@@ -1,0 +1,104 @@
+"""Connect current provider observations to the incremental record ledger.
+
+Yahoo timestamps here are upper bounds based on actual observation, not a
+historical vendor publication clock. No inferred membership or action coverage.
+"""
+from __future__ import annotations
+import io
+import json
+import math
+
+import pandas as pd
+
+from .data_intelligence import utc,csv_bytes
+from .data_records import RecordStore,COLUMNS,identifier
+from .data_providers import collect_market
+from .sessions import latest_completed
+
+PROVIDER="yfinance-observed"
+METRICS={"Open":("price","open","USD"),"High":("price","high","USD"),
+         "Low":("price","low","USD"),"Close":("price","close","USD"),
+         "Volume":("price","volume","shares"),
+         "Stock Splits":("action","split_ratio","ratio"),
+         "Dividends":("action","cash_dividend","USD")}
+
+
+def capture_market(w,mapping,*,start=None,end=None):
+    """Archive provider response and append only new or changed logical values.
+
+    mapping is an explicit ticker -> stable instrument ID declaration. Mapping
+    is not independently verified and must not be inferred from today's ticker.
+    By default request only the latest completed session. Historical backfills
+    get today's real receipt and conservative availability, never backdated.
+    """
+    if not isinstance(mapping,dict) or not mapping or len(mapping)>100:
+        raise ValueError("Provide a nonempty explicit ticker-to-instrument mapping")
+    if len(set(mapping.values()))!=len(mapping):
+        raise ValueError("Instrument mapping must be one-to-one")
+    mapping={identifier(k):identifier(v) for k,v in mapping.items()}
+    if any(k!=k.upper() or k.startswith("CTX:") for k in mapping):
+        raise ValueError("Use uppercase provider tickers, not context aliases")
+    day=latest_completed().date().isoformat()
+    end=end or day
+    start=start or end
+    data,raw,spec=collect_market(list(mapping),start,end)
+    # Keep the adjusted V1 export and the unadjusted provider-returned bars
+    # together as one archived snapshot before parsing the incremental rows.
+    snapshot=w.ingest("capture-market:"+",".join(sorted(mapping)),"prices","yfinance",
+        data,raw=raw,spec={**spec,"identity_mapping":mapping})
+    observed=snapshot["observed_at"]
+    payload=json.loads(raw)
+    if set(payload)!=set(mapping):
+        raise ValueError("Unexpected provider instrument response")
+    store=RecordStore(w)
+    prior=store.asof(PROVIDER,observed,start=start,end=end,instruments=list(mapping.values()))
+    old={(r.instrument_id,r.kind,r.metric,r.effective_on):r for r in prior.itertuples(index=False)}
+    rows=[]
+    for ticker,instrument in sorted(mapping.items()):
+        f=pd.read_csv(io.StringIO(payload[ticker]))
+        if f.empty or not {"Open","High","Low","Close","Volume"}.issubset(f.columns):
+            raise ValueError("Missing raw provider OHLCV")
+        seen=set()
+        for _,bar in f.iterrows():
+            day=str(bar.iloc[0])[:10]
+            if day in seen or not start<=day<=end:
+                raise ValueError("Duplicate or out-of-range provider bar")
+            seen.add(day)
+            for col,(kind,metric,unit) in METRICS.items():
+                if col not in f:
+                    continue
+                value=bar[col]
+                if pd.isna(value):
+                    if kind=="action":
+                        continue
+                    value=None
+                else:
+                    value=float(value)
+                    if not math.isfinite(value):
+                        raise ValueError("Non-finite provider value")
+                    if kind=="action" and value==0:
+                        # Zero means no event in this response, not certified
+                        # action coverage. A prior positive event disappearing
+                        # is not silently deleted: preserve and flag it.
+                        key=(instrument,kind,metric,day)
+                        if key in old:
+                            raise ValueError("Provider action disappeared; manual reconciliation required")
+                        continue
+                key=(instrument,kind,metric,day)
+                previous=old.get(key)
+                if previous is not None:
+                    previous_value=None if pd.isna(previous.value) else float(previous.value)
+                    if previous_value==value:
+                        continue
+                    revision=int(previous.revision)+1
+                else:
+                    revision=0
+                source="YF:"+snapshot["snapshot"]+":"+ticker+":"+metric
+                rows.append([instrument,kind,metric,day,observed,observed,revision,value,unit,source])
+    if rows:
+        result=store.ingest(PROVIDER,csv_bytes(pd.DataFrame(rows,columns=COLUMNS)))
+    else:
+        result={"batch":None,"added":0,"duplicates":0}
+    return {**result,"provider":PROVIDER,"snapshot":snapshot["snapshot"],"observed_at":observed,
+            "start":start,"end":end,"publication_precision":"observed_upper_bound",
+            "membership":"not_inferred","source_certification":"not_independently_verified"}

@@ -100,3 +100,23 @@ class RecordTests(unittest.TestCase):
         self.assertFalse(report["passed"])
         _,report=compare(self.store,"vendor","missing",T1)
         self.assertEqual(report["counts"]["missing_provider"],1)
+
+    def test_capture_market_incremental_no_backdating(self):
+        from foresight.data_capture import capture_market,PROVIDER
+        from foresight.data_intelligence import canonical
+        raw_frame="Date,Open,High,Low,Close,Volume,Dividends,Stock Splits\n2024-07-03,99,102,98,100,1000,0,0\n"
+        normalized=b"date,symbol,close,volume,open,high,low\n2024-07-03,X,100,1000,99,102,98\n"
+        spec={"symbols":["X"],"start":"2024-07-03","end":"2024-07-03"}
+        def payload(close):
+            return (normalized,canonical({"X":raw_frame.replace(",100,1000,",f",{close},1000,")}).encode(),spec)
+        with patch("foresight.data_capture.collect_market",return_value=payload(100)):
+            result=capture_market(self.w,{"X":"ID1"},start="2024-07-03",end="2024-07-03")
+            self.assertEqual(result["added"],5)
+            self.assertEqual(capture_market(self.w,{"X":"ID1"},start="2024-07-03",end="2024-07-03")["added"],0)
+        self.assertTrue(self.store.asof(PROVIDER,T1).empty)
+        with patch("foresight.data_capture.collect_market",return_value=payload(101)):
+            self.assertEqual(capture_market(self.w,{"X":"ID1"},start="2024-07-03",end="2024-07-03")["added"],1)
+        f=self.store.asof(PROVIDER,utc())
+        self.assertEqual(f.loc[f.metric=="close","value"].tolist(),[101])
+        self.assertEqual(f.loc[f.metric=="close","revision"].tolist(),[1])
+        self.assertTrue(self.store.asof(PROVIDER,utc(),kind="membership").empty)
