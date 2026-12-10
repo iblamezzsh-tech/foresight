@@ -11,6 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .core import metrics
+from .context import split_context, add_context
 from .prediction import before, dates_of, build_panel as legacy_panel, clipped, logit
 
 SEED = 42
@@ -21,14 +22,23 @@ NEW_FEATURES = ["ret2", "ret40", "downside_vol20", "volume_z20", "drawdown60",
                 "trend20_60", "relative_ret60", "universe_breadth",
                 "universe_vol_ratio", "volatility_rank", "momentum_rank",
                 "return_skew20", "return_autocorr20", "horizon_up_rate60",
-                "horizon_return_mean60", "horizon_return_std60", "relative_volume_rank"]
+                "horizon_return_mean60", "horizon_return_std60", "relative_volume_rank",
+                "ret3", "shock1", "shock3", "vol3_20", "reversal3_20",
+                "volume_pressure3", "recent_up_fraction10"]
 
 
 def panel(prices, events, horizon):
-    frame, cols = legacy_panel(prices, events, horizon)
+    targets,context=split_context(prices)
+    frame, cols = legacy_panel(targets, events, horizon)
     g = frame.groupby("symbol", sort=False)
-    for lag in (2, 40):
+    for lag in (2, 3, 40):
         frame[f"ret{lag}"] = g.close.pct_change(lag, fill_method=None)
+    frame["shock1"]=frame.ret1/frame.vol20.replace(0,np.nan)
+    frame["shock3"]=frame.ret3/(frame.vol20.replace(0,np.nan)*np.sqrt(3))
+    frame["vol3_20"]=g.ret1.transform(lambda x:x.rolling(3).std())/frame.vol20.replace(0,np.nan)
+    frame["reversal3_20"]=frame.ret3-frame.ret20*3/20
+    frame["volume_pressure3"]=(np.sign(frame.ret1)*frame.volume_ratio).groupby(frame.symbol).transform(lambda x:x.rolling(3).mean())
+    frame["recent_up_fraction10"]=(frame.ret1>0).astype(float).where(frame.ret1.notna()).groupby(frame.symbol).transform(lambda x:x.rolling(10).mean())
     frame["downside_vol20"] = g.ret1.transform(lambda s: s.clip(upper=0).rolling(20).std())
     volume_mean = g.volume.transform(lambda s: s.rolling(20).mean())
     volume_std = g.volume.transform(lambda s: s.rolling(20).std()).replace(0, np.nan)
@@ -60,7 +70,8 @@ def panel(prices, events, horizon):
     high = frame.universe_vol_ratio > 1.25
     frame["regime"] = np.select([high, market_trend > .02, market_trend < -.02],
                                 ["volatile", "uptrend", "downtrend"], default="range")
-    return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES
+    frame,context_cols=add_context(frame,context)
+    return frame.replace([np.inf,-np.inf],np.nan), cols + NEW_FEATURES + context_cols
 
 
 def estimator(name):
@@ -174,14 +185,15 @@ def learn_weights(oof):
 
 
 def select_nested(frame, cols):
-    from .stacking import fit_baselines, baseline_predictions
+    from .stacking import fit_baselines, baseline_predictions, fit_short_expert, short_prediction, EXPERTS
     rows=[]; audit=[]
     for train, valid in folds(frame, count=3):
         selected, _ = tune(train,cols)
         fit = fit_family(train,cols,selected)
         p=raw_predictions(fit,valid,cols)
         baselines=baseline_predictions(fit_baselines(train),valid)
-        rows.append(valid[["date","symbol","target","regime","label_end"]].assign(**p,**baselines))
+        short=short_prediction(fit_short_expert(train,cols),valid)
+        rows.append(valid[["date","symbol","target","regime","label_end"]].assign(**p,**baselines,short_context=short))
         audit.append({"train_label_end": train.label_end.max().date().isoformat(),
                       "validation_start": valid.date.min().date().isoformat(),
                       "validation_end": valid.date.max().date().isoformat(),
@@ -206,7 +218,7 @@ def select_nested(frame, cols):
         ensemble,_=combine({f:part[f].to_numpy() for f in FAMILIES},r,w,part)
         blocks.append(part.assign(ensemble=ensemble))
     stacked=pd.concat(blocks,ignore_index=True)
-    stack,stack_audit=learn_stack(stacked,{k:stacked[k].to_numpy() for k in ("ensemble","historical","ticker_prior","momentum","trailing_frequency")})
+    stack,stack_audit=learn_stack(stacked,{k:stacked[k].to_numpy() for k in EXPERTS})
     return final, weights, regimes, scores, audit, stack, stack_audit
 
 
@@ -224,13 +236,16 @@ def fit_calibrator(p,y):
 
 
 def stacked_probability(bundle, frame):
-    from .stacking import baseline_predictions, mix_experts
+    from .stacking import baseline_predictions, mix_experts, short_prediction
     raw, spread=combine(raw_predictions(bundle["models"],frame,bundle["features"]),
                         bundle["regime_weights"],bundle["weights"],frame)
     pred=baseline_predictions(bundle["baseline_state"],frame)
     pred["ensemble"]=raw
+    pred["short_context"]=short_prediction(bundle["short_expert"],frame)
     p=mix_experts(pred,bundle["stack_weights"])
-    return p,spread*bundle["stack_weights"].get("ensemble",0.)
+    active=[pred[k] for k,w in bundle["stack_weights"].items() if w>0]
+    active_spread=np.ptp(np.stack(active),axis=0) if len(active)>1 else np.zeros(len(frame))
+    return p,np.maximum(active_spread,spread*bundle["stack_weights"].get("ensemble",0.))
 
 def probability(bundle, frame):
     from .stacking import apply_calibration

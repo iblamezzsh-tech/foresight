@@ -9,7 +9,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from .prediction import clipped, logit, dates_of, before
 
-EXPERTS=("ensemble","historical","ticker_prior","momentum","trailing_frequency")
+EXPERTS=("ensemble","historical","ticker_prior","momentum","trailing_frequency","short_context")
 MOMENTUM_COLS=["ret5","ret20","vol20"]
 
 def fit_baselines(train):
@@ -49,17 +49,22 @@ def learn_stack(frame,pred):
     y=frame.target.to_numpy(); w=date_weights(frame)
     candidates=[]
     for key in EXPERTS:
-        candidates.append({key:1.})
+        if key in pred:
+            candidates.append({key:1.})
     for base in ("historical","ticker_prior","momentum"):
         for weight in (.1,.25,.5,.75):
             candidates.append({base:1-weight,"ensemble":weight})
+    if "short_context" in pred:
+        for base in ("historical","momentum","ticker_prior"):
+            for weight in (.1,.25,.5,.75):
+                candidates.append({base:1-weight,"short_context":weight})
     candidates.append({"historical":.5,"momentum":.5})
     candidates.append({"historical":.5,"ticker_prior":.25,"momentum":.25})
     def score(weights):
         return weighted_loss(y,mix_experts(pred,weights),w)+.001*(len(weights)-1)
     best=min(candidates,key=score)
     return best,{"candidates":len(candidates),"selection_log_loss":weighted_loss(y,mix_experts(pred,best),w),
-                 "expert_log_loss":{k:weighted_loss(y,pred[k],w) for k in EXPERTS}}
+                 "expert_log_loss":{k:weighted_loss(y,pred[k],w) for k in EXPERTS if k in pred}}
 
 def calibration_parts(cal):
     dates=dates_of(cal)
@@ -91,3 +96,28 @@ def apply_calibration(raw,calibrator,method):
         return clipped(raw)
     p=calibrator.predict_proba(logit(raw))[:,1]
     return clipped(p if method=="sigmoid" else .5*(p+raw))
+
+def fit_short_expert(train,cols):
+    """Strongly regularized short-horizon linear expert, half-life 252 sessions."""
+    names=[c for c in cols if c in {"ret1","ret2","ret3","ret5","shock1","shock3",
+           "vol3_20","reversal3_20","volume_pressure3","recent_up_fraction10",
+           "vol20","volume_z20","relative_ret5","horizon_up_rate60"}
+           or c.startswith("ctx_") or c.startswith("relative_qqq_")]
+    names=[c for c in names if train[c].notna().mean()>=.5 and train[c].nunique()>1]
+    if not names:
+        return {"model":None,"features":[],"prior":float(train.target.mean())}
+    dates=dates_of(train)
+    rank=pd.Series(np.arange(len(dates)),index=dates)
+    age=len(dates)-1-train.date.map(rank).to_numpy()
+    weights=date_weights(train)*np.exp2(-age/252)
+    weights=weights/weights.mean()
+    model=make_pipeline(SimpleImputer(strategy="median",add_indicator=True),
+                         StandardScaler(),
+                         LogisticRegression(C=.025,max_iter=1000,random_state=42))
+    model.fit(train[names],train.target.astype(int),logisticregression__sample_weight=weights)
+    return {"model":model,"features":names,"prior":float(train.target.mean())}
+
+def short_prediction(state,frame):
+    if state["model"] is None:
+        return np.full(len(frame),state["prior"])
+    return clipped(state["model"].predict_proba(frame[state["features"]])[:,1])

@@ -20,7 +20,8 @@ from .intelligence import panel, select_nested, fit_family, raw_predictions, com
 from .distribution import fit_distribution, predict_distribution, distribution_metrics
 from .diagnostics import reference_profile, support, sensitivity, drift_report
 from .evaluation import conditional_metrics, decision_diagnostics, date_scores, probability_support
-from .stacking import fit_baselines, baseline_predictions, calibration_parts, fit_calibration_policy
+from .stacking import fit_baselines, baseline_predictions, calibration_parts, fit_calibration_policy, fit_short_expert
+from .context import split_context, context_complete
 
 def normalize(prices, events, as_of):
     p=prices.copy()
@@ -98,31 +99,34 @@ def gate(test,p,base,horizon,calibrated):
                     for n in base))
     return passed,score,scores,intervals
 
-def run(prices,events=None,horizon=7,registry=None,as_of=None,holdout_start=None):
+def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None):
     if not isinstance(horizon,int) or not 1<=horizon<=30:
         raise ValueError("Horizon must be an integer from 1 to 30 sessions")
     prices,events=normalize(prices,events,as_of)
+    targets,context=split_context(prices)
     data,cols=panel(prices,events,horizon)
-    eligible=data.dropna(subset=["ret60","vol20","target","label_end","future_return"])
+    eligible=data.loc[context_complete(data,cols)].dropna(subset=["ret60","vol20","target","label_end","future_return"])
     train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
     recipes,weights,regimes,inner_scores,audit,stack,stack_audit=select_nested(train,cols)
     models=fit_family(train,cols,recipes)
     early,late=calibration_parts(cal)
     base_state=fit_baselines(train)
+    short_expert=fit_short_expert(train,cols)
     intermediate={"models":models,"features":cols,"weights":weights,"regime_weights":regimes,
-                  "stack_weights":stack,"baseline_state":base_state}
+                  "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert}
     early_p,_=stacked_probability(intermediate,early)
     late_p,_=stacked_probability(intermediate,late)
     calibrator,calibration_policy,calibration_scores=fit_calibration_policy(early,late,early_p,late_p)
     return_models,padding,base_q=fit_distribution(train,early,late,cols,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
-            "stack_weights":stack,"baseline_state":base_state,"calibration_policy":calibration_policy,
+            "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"calibration_policy":calibration_policy,
             "return_models":return_models,"interval_padding":padding,
             "profile":reference_profile(train,cols),
             "event_features":bool(events is not None and not events.empty),
             "training_universe":sorted(train.symbol.unique()),
-            "data_universe":sorted(prices.symbol.unique()),
+            "data_universe":sorted(targets.symbol.unique()),
+            "context_universe":sorted(context.symbol.unique()),
             "selected_features":selected_features(next(iter(models.values()))),
             "environment":{"sklearn":sklearn.__version__,"numpy":np.__version__,"pandas":pd.__version__},
             "trained_until":train.label_end.max().date().isoformat(),
@@ -184,6 +188,7 @@ def run(prices,events=None,horizon=7,registry=None,as_of=None,holdout_start=None
             "conditional_evaluation":conditional_metrics(test,p,q,mean,baseline),
             "selective_evaluation":decision_diagnostics(test,p,spread,bundle),
             "research_only":True,
+            "context_universe":bundle["context_universe"],
             "reproducibility":{"seed":42,"prices_sha256":bundle["prices_sha256"],
                                "events_sha256":bundle["events_sha256"],
                                "python":platform.python_version(),"sklearn":sklearn.__version__,
@@ -230,6 +235,7 @@ def forecast_panel(bundle,data):
         if bundle["synthetic"]: reasons.append("synthetic_training")
         if stale: reasons.append("stale_or_historical_input")
         if changed_universe: reasons.append("changed_cross_section_universe")
+        if not context_complete(latest.iloc[[i]],bundle["features"]).iloc[0]: reasons.append("missing_context_session")
         if row.symbol not in bundle.get("training_universe", [row.symbol]): reasons.append("unseen_symbol")
         if spread[i]>.2: reasons.append("model_disagreement")
         if abs(p[i]-.5)<.05: reasons.append("near_neutral_probability")
@@ -255,6 +261,9 @@ def forecast_panel(bundle,data):
 def predict_saved(bundle,prices,events=None,as_of=None):
     with threadpool_limits(limits=1):
         prices,events=normalize(prices,events,as_of)
+        targets,context=split_context(prices)
+        if sorted(context.symbol.unique())!=bundle.get("context_universe",[]):
+            raise ValueError("Context universe differs from registered model")
         data,cols=panel(prices,events,bundle["horizon"])
         if bundle["version"]!=VERSION:
             raise ValueError("Registered model uses a different engine version; retain its original environment")

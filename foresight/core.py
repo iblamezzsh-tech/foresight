@@ -64,7 +64,7 @@ def read_events(paths):
     return df.sort_values(["available_on", "event_id"])
 
 
-def features(prices, events=None, horizon=7):
+def features(prices, events=None, horizon=3):
     if not 1 <= horizon <= 60:
         raise ValueError("Horizon must be between 1 and 60")
     result = []
@@ -128,7 +128,7 @@ def metrics(y, p):
             "accuracy": float(accuracy_score(y, p >= 0.5))}
 
 
-def run(prices, events=None, horizon=7):
+def run(prices, events=None, horizon=3):
     """Compatibility entry point for the versioned prediction engine."""
     from .prediction import run_prediction
     return run_prediction(prices, events, horizon)

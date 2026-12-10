@@ -18,7 +18,8 @@ class PredictionTests(unittest.TestCase):
 
     def test_report_and_abstention(self):
         r = self.report
-        self.assertEqual(r["version"], "0.5.0")
+        self.assertEqual(r["version"], "0.6.0")
+        self.assertEqual(r["horizon_sessions"],3)
         self.assertEqual(len(r["forecasts"]), 3)
         self.assertEqual(len(r["selection"]["weights"]), 3)
         self.assertAlmostEqual(sum(r["selection"]["weights"].values()), 1)

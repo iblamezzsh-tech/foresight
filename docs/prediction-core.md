@@ -1,4 +1,4 @@
-# Prediction Core 0.5 — frozen, CPU-only research
+# Prediction Core 0.6 — frozen, CPU-only research
 
 No third-party generative or pretrained AI. Classical estimators are trained on the user's data. The optional legacy news sentiment adapter is not independent NLP; leave it disabled for an entirely independent model.
 
@@ -7,7 +7,7 @@ NASDAQ daily adjusted closes, consistent volume, one complete exchange session p
 
 ## Scientific pipeline
 - 32 trailing/cross-sectional market features; optional 5 event features. Market regime proxies are rules, not validated latent regimes.
-- Default 7 sessions; 1–30 supported. Each horizon is trained separately. At least max(420,12H+240) labeled dates after 60-session warmup. Sparse folds may require more.
+- Default 3 sessions; 1–30 supported. Each horizon is trained separately. At least max(420,12H+240) labeled dates after 60-session warmup. Sparse folds may require more.
 - Last 20% of labeled dates frozen as holdout by default, or an explicit --holdout-start can designate a new forward window; all boundaries purge labels that mature at or beyond the next block.
 - Separate model-selection/training and calibration blocks. Nested expanding-window selection compares six fixed recipes within three model families; outer out-of-fold losses determine shrinkage ensemble weights, globally and per regime where data permit. A training-only missingness, constant and high-correlation filter is fitted independently in every fold; feature selection stability is reported.
 - Base models are frozen before separate chronological calibration policy selection. Non-positive calibration slope triggers abstention. No refit using holdout outcomes: saved model is the exact evaluated bundle.
@@ -22,13 +22,13 @@ NASDAQ daily adjusted closes, consistent volume, one complete exchange session p
 ## Run
 ```sh
 python -m foresight demo --out data/demo.csv
-python -m foresight run --prices data/demo.csv --horizon 7
-python -m foresight run --prices data/prices.csv --horizons 1 7 30 --registry artifacts/registry
+python -m foresight run --prices data/demo.csv --horizon 3
+python -m foresight run --prices data/prices.csv --horizons 1 3 30 --registry artifacts/registry
 python -m foresight forecast --model-id MODEL_ID --prices data/prices.csv --ledger data/experience.db
 python -m foresight settle --prices data/prices.csv --ledger data/experience.db
 python -m foresight compare --ledger data/experience.db --champion OLD_ID --challenger NEW_ID --start YYYY-MM-DD --end YYYY-MM-DD
 ```
-Use `--as-of YYYY-MM-DD` for historical replay (no prospective ledger). Use `--events ...` consistently for models trained on event features. The registry is local, not a GitHub artifact or a hosted server. For promotion, use `promote` with the same arguments as compare plus registry; `rollback --horizon 7` restores a prior champion. A new candidate is trained by run. Use monitor for rolling prospective loss/calibration warnings. No scheduled or unattended retraining is enabled; the operator controls runs to stay within a zero-cost budget.
+Use `--as-of YYYY-MM-DD` for historical replay (no prospective ledger). Use `--events ...` consistently for models trained on event features. The registry is local, not a GitHub artifact or a hosted server. For promotion, use `promote` with the same arguments as compare plus registry; `rollback --horizon 3` restores a prior champion. A new candidate is trained by run. Use monitor for rolling prospective loss/calibration warnings. No scheduled or unattended retraining is enabled; the operator controls runs to stay within a zero-cost budget.
 
 ## V0.4 diagnostic additions
 Trailing known-return statistics and relative volume replace absolute adjusted-dollar-volume features. Conditional classification and distribution scores by regime and symbol, selective coverage under fixed pointwise gates, and historical probability-bin support are reported. The latter uses the holdout descriptively to gate later forecasts; final combined gate requires prospective validation. Unregistered experiments cannot issue approved research signals. Prospective review requires complete matured dates and symbol coverage. Old model artifacts require their original code/dependencies. The benchmark uses a fixed 2016–2024 universe of AAPL/MSFT/NVDA with 2023–2024 holdout. It is not a licensed point-in-time dataset or proof of a tradable advantage. Do not optimize against this benchmark and claim an independent retest.
@@ -38,3 +38,6 @@ Trailing known-return statistics and relative volume replace absolute adjusted-d
 - Early and late calibration blocks are purged. The earlier block fits sigmoid calibration; the later block chooses identity, full or half sigmoid by date-weighted log loss. Identity is a legitimate selected mapping, not proof of perfect calibration. Probability support is estimated from development rather than holdout. Late calibration support is descriptive because the same block selects the mapping.
 - Returns are normalized by origin volatility times square root of horizon; a simple empirical normalized-return reference competes with shallow boosting. Blend chosen in early calibration, interval expansion in late calibration; holdout reports comparison against both static and scaled references. Individual interval guarantees under dependent returns are not claimed. Mean estimate is a robust/shrunken point forecast, not a full distribution or guaranteed expected return.
 - V0.5 benchmark: fixed six selected NASDAQ survivors, 2016–2025 daily adjusted data, 2025 holdout (after the V0.4 test window). A different time period and universe size mean metrics are not a paired improvement comparison. No tuning/retest on that window. Benchmark workflow is explicit and bounded, not scheduled. No paid API or hosting is required; GitHub Actions quota applies.
+
+## V0.6: three-session prediction and contextual intelligence
+The default is now exactly three NASDAQ trading sessions, not three calendar days. Explicit alternate horizons remain supported for research. Context assets are marked CTX:QQQ, CTX:SPY, CTX:TLT, CTX:HYG, CTX:SMH in the same price file; the market CLI accepts --context-symbols QQQ SPY TLT HYG SMH. They are not forecast targets or included in the target cross-section. Their exact-origin trailing returns and volatility provide broad-market, rates-sensitive, credit-sensitive and sector proxies. These are ETF price proxies, not direct macroeconomic releases. Context is never forward-filled; missing origin data are excluded during training and trigger abstention at prediction. Saved models require the same context schema. Seven additional short-horizon features and a strongly regularized short-context logistic expert use exponentially decaying date-weighted observations (252-session half-life). The expert competes in the purged stacking pipeline; it can receive zero weight. V0.6 fixed benchmark uses six target stocks and five context ETFs from 2016 to 2026-11-30 with 2026 holdout. This is a retrospective experiment, not a prospective or point-in-time universe validation. SEC/news data are not used in this benchmark. No external AI or paid data service is added.

@@ -34,6 +34,7 @@ def main():
     d.add_argument("--out", required=True)
     m = subs.add_parser("market")
     m.add_argument("--symbols", nargs="+", required=True)
+    m.add_argument("--context-symbols", nargs="*", default=[])
     m.add_argument("--start", required=True)
     m.add_argument("--end")
     m.add_argument("--out", required=True)
@@ -49,7 +50,7 @@ def main():
     r = subs.add_parser("run")
     r.add_argument("--prices", required=True)
     r.add_argument("--events", nargs="*", default=[])
-    r.add_argument("--horizon", type=int, default=7)
+    r.add_argument("--horizon", type=int, default=3)
     r.add_argument("--journal")
     r.add_argument("--registry", default="artifacts/registry")
     r.add_argument("--as-of")
@@ -91,7 +92,15 @@ def main():
             save_csv(demo(), args.out)
             print("Synthetic data only:", args.out)
         elif args.command == "market":
-            save_csv(market(args.symbols, args.start, args.end), args.out)
+            from .context import SUPPORTED, PREFIX
+            targets=market(args.symbols,args.start,args.end)
+            if args.context_symbols:
+                if not set(s.upper() for s in args.context_symbols).issubset(SUPPORTED):
+                    raise ValueError("Unsupported context symbol")
+                context=market(args.context_symbols,args.start,args.end)
+                context["symbol"]=PREFIX+context.symbol
+                targets=pd.concat([targets,context],ignore_index=True)
+            save_csv(targets,args.out)
         elif args.command == "sec":
             save_csv(sec(args.symbol, args.cik), args.out)
         elif args.command == "news":
