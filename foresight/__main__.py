@@ -149,6 +149,7 @@ def main():
     r.add_argument("--prices", required=True)
     r.add_argument("--events", nargs="*", default=[])
     r.add_argument("--horizon", type=int, default=3)
+    r.add_argument("--model-family",choices=("2.0-cognitive",),help="Explicit opt-in to the purged A-F candidate")
     r.add_argument("--journal")
     r.add_argument("--registry", default="artifacts/registry")
     r.add_argument("--as-of")
@@ -292,7 +293,7 @@ def main():
             prices, events = read_prices(args.prices), read_events(args.events)
             horizons = list(dict.fromkeys(args.horizons or [args.horizon]))
             for horizon in horizons:
-                report = run_prediction(prices, events, horizon, args.registry, args.as_of, args.holdout_start, args.research_dir, args.observed_before, json.loads(Path(args.pit_config).read_text()) if args.pit_config else None)
+                report = run_prediction(prices, events, horizon, args.registry, args.as_of, args.holdout_start, args.research_dir, args.observed_before, json.loads(Path(args.pit_config).read_text()) if args.pit_config else None,**({"model_family":args.model_family} if args.model_family else {}))
                 report["created_at"] = datetime.now(timezone.utc).isoformat()
                 print(json.dumps(report, indent=2, allow_nan=False))
                 if args.journal:
