@@ -42,7 +42,11 @@ jobs:
           FORESIGHT_CHARACTERIZATION_REGISTRY: ${{ github.workspace }}/state/registry
         run: |
           set -euo pipefail
+          lscpu
+          "$RUNNER_TEMP/reference-venv/bin/python" -m threadpoolctl -i numpy scipy sklearn
+          status=0
           for source in original current; do
             echo "Reference source: $source"
-            PYTHONPATH="$GITHUB_WORKSPACE/$source" "$RUNNER_TEMP/reference-venv/bin/python" "$GITHUB_WORKSPACE/current/tests/reference_characterization.py"
+            PYTHONPATH="$GITHUB_WORKSPACE/$source" "$RUNNER_TEMP/reference-venv/bin/python" "$GITHUB_WORKSPACE/current/tests/reference_characterization.py" || status=1
           done
+          exit "$status"

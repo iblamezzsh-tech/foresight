@@ -49,6 +49,7 @@ class CurrentReferenceCharacterization(unittest.TestCase):
             def hashes():return {str(p.relative_to(root)):digest(p) for p in root.rglob("*") if p.is_file()}
             before=hashes()
             self.assertEqual(digest(root/mid/"model.joblib"),m["artifact_sha256"])
+            actuals=[]
             for replay in range(2):
                 with warnings.catch_warnings(record=True) as captured,patch.object(socket.socket,"connect",side_effect=AssertionError("Network forbidden")):
                     warnings.simplefilter("always")
@@ -59,9 +60,13 @@ class CurrentReferenceCharacterization(unittest.TestCase):
                     self.assertEqual(report["model_id"],mid)
                     self.assertEqual(len(rows),len(m["expected_p_up_hex"]))
                     self.assertEqual({x["as_of"] for x in rows},{m["fixture"]["as_of"]})
-                    self.assertEqual({x["symbol"]:float(x["p_up"]).hex() for x in rows},m["expected_p_up_hex"])
+                    actual={x["symbol"]:float(x["p_up"]).hex() for x in rows}
+                    actuals.append(actual)
+                    print("REPLAY_HEX "+json.dumps({"replay":replay,"rows":actual},sort_keys=True),flush=True)
                     self.assertEqual([str(w.message) for w in captured],[])
                 self.assertEqual(hashes(),before)
+            self.assertEqual(actuals[0],actuals[1],"Repeat replay changed in the same environment")
+            self.assertEqual(actuals[0],m["expected_p_up_hex"],"Pinned prior-run hex differs; do not regenerate the golden")
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
