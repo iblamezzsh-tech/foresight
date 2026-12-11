@@ -14,6 +14,8 @@ from PySide6.QtQml import QQmlApplicationEngine
 
 from . import VERSION
 from .contracts import wire,decode,MAX_MESSAGE,interpreter
+from .persistence import atomic_json
+from .credentials import pin_key,store_token
 
 
 class Controller(QObject):
@@ -34,9 +36,17 @@ class Controller(QObject):
         self._notice="Connecting to local runtime…"
         self._connected=False
         self._closing=False
+        self._apply=False
+        self._managed=os.environ.get("FORESIGHT_MANAGED_LAUNCH")=="1"
+        self._activation_pending=False
         self._buf=b""
         self._update={"status":"unconfigured","message":"Checking release channel configuration"}
         self._update_dir=self.workspace.parent/"updates"
+        self._auto_apply=False
+        try:
+            self._auto_apply=json.loads((self._update_dir/"preferences.json").read_text()).get("auto_apply") is True
+        except (OSError,ValueError,AttributeError):
+            pass
         self.update_proc=QProcess(self)
         self.update_proc.setProgram(interpreter())
         self.update_proc.finished.connect(self.update_finished)
@@ -44,8 +54,9 @@ class Controller(QObject):
         self.update_timer=QTimer(self)
         self.update_timer.setInterval(60*60*1000)
         self.update_timer.timeout.connect(self.check_update)
-        self.update_timer.start()
-        QTimer.singleShot(2500,self.check_update)
+        if not os.environ.get("FORESIGHT_DISABLE_UPDATES"):
+            self.update_timer.start()
+            QTimer.singleShot(2500,self.check_update)
         self.process=QProcess(self)
         self.process.setProgram(interpreter())
         self.process.setArguments(["-u","-m","studio.supervisor","--workspace",str(self.workspace)])
@@ -60,15 +71,57 @@ class Controller(QObject):
         self.process.errorOccurred.connect(self.error)
         self.process.start()
 
+    @Property(bool,notify=updateChanged)
+    def managed(self): return self._managed
+    @Property(bool,notify=updateChanged)
+    def updateReady(self):
+        return self._managed and not self._activation_pending and not self._closing and self._update.get("status")=="staged" and self._connected and not self._status.get("active") and not any(j["state"] in ("queued","running") for j in self._jobs)
     @Property("QVariantMap",notify=updateChanged)
     def update(self): return self._update
+    @Slot(str,str)
+    def configure_update(self,key,token):
+        try:
+            if key.strip():
+                pin_key(self._update_dir,key)
+            if token.strip():
+                store_token(self._update_dir,token)
+            self.notify("Release configuration saved locally")
+            self.check_update()
+        except Exception as exc:
+            self.notify("Release configuration failed: "+type(exc).__name__)
+    @Slot()
+    def clear_token(self):
+        try:
+            store_token(self._update_dir,"")
+            self.notify("Saved GitHub credential removed")
+        except Exception:
+            self.notify("Credential removal failed")
+    @Slot()
+    def apply_update(self):
+        if not self.updateReady:
+            self.notify("Finish queued and running jobs before applying a verified update")
+            return
+        self._apply=True
+        self.shutdown()
+    @Slot()
+    def maybe_apply(self):
+        if self.updateReady and self._auto_apply:
+            self.apply_update()
+    @Property(bool,notify=updateChanged)
+    def autoApply(self): return self._auto_apply
+    @Slot(bool)
+    def set_auto_apply(self,value):
+        self._auto_apply=value
+        atomic_json(self._update_dir/"preferences.json",{"auto_apply":value})
+        self.updateChanged.emit()
+        self.maybe_apply()
     def update_error(self):
         self._update={"status":"error","message":"Update worker unavailable"}
         self.updateChanged.emit()
         self.changed.emit()
     @Slot()
     def check_update(self):
-        if self._closing or self.update_proc.state()!=QProcess.ProcessState.NotRunning:
+        if self._closing or self._activation_pending or self.update_proc.state()!=QProcess.ProcessState.NotRunning:
             return
         self._update={"status":"checking","message":"Checking trusted release channel…"}
         self.updateChanged.emit()
@@ -87,6 +140,7 @@ class Controller(QObject):
             self._update={"status":"error","message":"Update response unavailable"}
         self.updateChanged.emit()
         self.changed.emit()
+        self.maybe_apply()
     @Property("QVariantMap",notify=snapshotChanged)
     def snapshot(self): return self._state
     @Property("QVariantMap",notify=runtimeChanged)
@@ -118,7 +172,10 @@ class Controller(QObject):
         self.connectedChanged.emit()
         self.changed.emit()
         if self._closing:
-            self.closed.emit()
+            if self._apply:
+                QGuiApplication.exit(42)
+            else:
+                self.closed.emit()
         else:
             self.notify("Runtime disconnected. Reopen Studio; interrupted work requires review.")
     def read(self):
@@ -151,13 +208,15 @@ class Controller(QObject):
             elif kind in ("error","monitor_error"):
                 self.notify(msg.get("message","Runtime error"))
             self.changed.emit()
+            self.updateChanged.emit()
+            self.maybe_apply()
         if len(self._buf)>MAX_MESSAGE:
             self._buf=b""
             self.notify("Oversized runtime message")
 
     def send(self,action,**kw):
-        if not self._connected:
-            self.notify("Runtime is not connected")
+        if not self._connected or self._closing or self._activation_pending:
+            self.notify("Runtime is not accepting commands")
             return
         self.process.write(wire({"action":action,"id":uuid.uuid4().hex,**kw}))
     @Slot(str,str)
@@ -215,10 +274,28 @@ def main():
     p.add_argument("--workspace",default=str(default))
     p.add_argument("--smoke",action="store_true")
     p.add_argument("--smoke-screenshots",type=Path)
+    p.add_argument("--launch-health",type=Path)
     args=p.parse_args()
     app=QGuiApplication([sys.argv[0]])
     app.setApplicationName("Foresight Studio")
     controller=Controller(args.workspace)
+    controller._activation_pending=bool(args.launch_health)
+    if args.launch_health:
+        health_timer=QTimer(controller)
+        health_timer.setInterval(200)
+        marked=False
+        def handshake():
+            nonlocal marked
+            if not marked and controller.connected and controller.snapshot:
+                atomic_json(args.launch_health,{"version":VERSION,"ready":True})
+                marked=True
+            if marked and args.launch_health.with_suffix(".ack").is_file():
+                controller._activation_pending=False
+                controller.updateChanged.emit()
+                health_timer.stop()
+                controller.check_update()
+        health_timer.timeout.connect(handshake)
+        health_timer.start()
     qml_errors=[]
     if args.smoke:
         def log_qt(mode,context,message):

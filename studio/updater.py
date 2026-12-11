@@ -89,11 +89,16 @@ def asset_urls(release):
 
 def stage(root):
     import requests
+    from .credentials import load_token
     root=Path(root).resolve()
     root.mkdir(parents=True,exist_ok=True)
     public=key_from(root)
     if public is None:
         return {"status":"unconfigured","message":"Signed release trust key not provisioned"}
+    if not os.environ.get("FORESIGHT_RELEASE_TOKEN"):
+        token=load_token(root)
+        if token:
+            os.environ["FORESIGHT_RELEASE_TOKEN"]=token
     with WorkspaceLock(root/".update.lock"):
         pointer=root/"staged.json"
         prior=json.loads(pointer.read_text()) if pointer.exists() else {"sequence":0}
@@ -106,10 +111,10 @@ def stage(root):
             signature=limited(session,assets["studio-release.sig"],"application/octet-stream",64)
             # Authenticate before trusting sequence, size or asset name.
             m=verify_manifest(raw,signature,public,0)
-            if version_tuple(m["version"])<=version_tuple(VERSION):
-                return {"status":"current","message":"Installed version is current"}
             if m["sequence"]<prior["sequence"]:
                 raise ValueError("Release sequence below previously accepted floor")
+            if version_tuple(m["version"])<=version_tuple(VERSION):
+                return {"status":"current","message":"Installed version is current"}
             if m["sequence"]==prior["sequence"] and pointer.exists():
                 verified=staged(root)
                 dest=root/("release-"+str(m["sequence"]))
@@ -149,7 +154,7 @@ def stage(root):
             return {"status":"staged","version":m["version"],"message":"Signed update ready; install after stopping jobs"}
 
 
-def staged(root):
+def staged(root,installed=VERSION):
     root=Path(root).resolve()
     key=key_from(root)
     if key is None:
@@ -166,9 +171,9 @@ def staged(root):
         raise ValueError("Staging pointer mismatch")
     installer=dest/m["filename"]
     verify_release(raw,sig,key,installer,seq-1)
-    if version_tuple(m["version"])<=version_tuple(VERSION):
+    if version_tuple(m["version"])<=version_tuple(installed):
         raise ValueError("Staged version is not newer")
-    return {"version":m["version"],"path":str(installer)}
+    return {"version":m["version"],"path":str(installer),"sequence":seq}
 
 
 def main():

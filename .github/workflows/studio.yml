@@ -39,7 +39,7 @@ jobs:
         run: ./distribution/build_windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: ForesightStudio-ui-qa-0.2.0
+          name: ForesightStudio-ui-qa-0.3.0
           path: build/ui-screenshots/*.png
           if-no-files-found: warn
           retention-days: 14
@@ -53,7 +53,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
       - uses: actions/upload-artifact@v4
         with:
-          name: ForesightStudio-windows-candidate-0.2.0
-          path: dist/ForesightStudio-0.2.0.exe
+          name: ForesightStudio-windows-candidate-0.3.0
+          path: dist/ForesightStudio-0.3.0.exe
           if-no-files-found: error
           retention-days: 14

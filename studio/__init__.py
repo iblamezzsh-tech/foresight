@@ -1,3 +1,3 @@
 """Foresight Studio: desktop control plane, separate from intelligence core."""
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PROTOCOL = 1

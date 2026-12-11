@@ -531,8 +531,8 @@ ApplicationWindow {
                                 Eyebrow { text:"TICKERS (SPACE SEPARATED)" }
                                 Field { id:symbols; placeholderText:"AAPL MSFT NVDA"; Accessible.name:"Ticker symbols" }
                                 RowLayout {
-                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"START DATE" }; Field { id:startDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"Start date" } }
-                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"END DATE" }; Field { id:endDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"End date" } }
+                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"START DATE" } Field { id:startDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"Start date" } }
+                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"END DATE" } Field { id:endDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"End date" } }
                                 }
                                 StudioButton {
                                     primary:true; text:"Queue data collection"
@@ -669,7 +669,7 @@ ApplicationWindow {
                                 implicitHeight:70
                                 RowLayout {
                                     anchors.fill:parent; anchors.margins:12
-                                    ColumnLayout { Layout.fillWidth:true; Body { text:modelData.key }; Caption { text:"Opened "+win.value(modelData.opened_at) } }
+                                    ColumnLayout { Layout.fillWidth:true; Body { text:modelData.key } Caption { text:"Opened "+win.value(modelData.opened_at) } }
                                     StateChip { code:"fail"; label:String(modelData.occurrences)+" occurrences" }
                                 }
                             }
@@ -682,7 +682,7 @@ ApplicationWindow {
                     ColumnLayout {
                         width:parent.width; spacing:15
                         Head { text:"Software updates"; font.pixelSize:25 }
-                        Caption { text:"Signed release discovery and verified staging. Automatic installation is not enabled." }
+                        Caption { text:"Signed releases · Isolated installation · Startup health verification" }
                         Panel {
                             implicitHeight:releaseContent.implicitHeight+32
                             ColumnLayout {
@@ -698,7 +698,19 @@ ApplicationWindow {
                                 Rule {}
                                 Body { text:studio.update.message||"No update information" }
                                 StudioButton { primary:true; text:studio.update.status==="checking"?"Checking…":"Check for updates"; enabled:studio.update.status!=="checking"; onClicked:studio.check_update() }
-                                Caption { text:"The configured channel is checked hourly. Installers must pass signature and digest verification. Never install an unsigned update." }
+                                Caption { text:"The configured channel is checked hourly. Installation waits for an idle workspace and restarts through the recovery launcher." }
+                                CheckBox { text:"Automatically install verified updates when idle"; checked:studio.autoApply; enabled:studio.managed; onToggled:studio.set_auto_apply(checked) }
+                                StudioButton { text:"Install verified update & restart"; primary:true; enabled:studio.updateReady; onClicked:studio.apply_update() }
+                                Caption { visible:!studio.managed; text:"Launch from the installed Studio shortcut to enable update activation." }
+                                Rule {}
+                                Eyebrow { text:"PRIVATE RELEASE ACCESS" }
+                                Field { id:trustKey; placeholderText:"Trusted Ed25519 public key (64 hex characters)"; Accessible.name:"Trusted release public key" }
+                                Field { id:releaseToken; placeholderText:"GitHub read-only release token"; echoMode:TextInput.Password; Accessible.name:"GitHub release token" }
+                                RowLayout {
+                                    StudioButton { text:"Save release settings"; onClicked:{studio.configure_update(trustKey.text,releaseToken.text); releaseToken.clear(); trustKey.clear()} }
+                                    StudioButton { text:"Remove saved token"; onClicked:studio.clear_token() }
+                                }
+                                Caption { text:"Use a public key verified independently of the release. The token is encrypted with Windows per-user DPAPI; never paste it into chat." }
                             }
                         }
                         Panel {

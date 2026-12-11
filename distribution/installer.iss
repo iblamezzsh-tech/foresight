@@ -1,6 +1,6 @@
 #define AppName "Foresight Studio"
 #ifndef AppVersion
-#define AppVersion "0.2.0"
+#define AppVersion "0.3.0"
 #endif
 [Setup]
 AppId=ForesightStudio-{#AppVersion}
@@ -22,5 +22,12 @@ CloseApplications=no
 [Files]
 Source: "..\build\studio-runtime\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{userprograms}\Foresight Studio"; Filename: "{app}\pythonw.exe"; Parameters: "-m studio"; WorkingDir: "{app}"
-Name: "{userdesktop}\Foresight Studio"; Filename: "{app}\pythonw.exe"; Parameters: "-m studio"; WorkingDir: "{app}"
+Name: "{userprograms}\Foresight Studio"; Filename: "{app}\pythonw.exe"; Parameters: "-I -m studio.launcher"; WorkingDir: "{app}"; Check: not IsUpdateInstall
+Name: "{userdesktop}\Foresight Studio"; Filename: "{app}\pythonw.exe"; Parameters: "-I -m studio.launcher"; WorkingDir: "{app}"; Check: not IsUpdateInstall
+
+
+[Code]
+function IsUpdateInstall: Boolean;
+begin
+  Result := ExpandConstant('{param:STUDIOUPDATE|0}') = '1';
+end;
