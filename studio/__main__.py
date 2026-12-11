@@ -6,9 +6,10 @@ import os
 from pathlib import Path
 import sys
 import uuid
+import re
 
 from PySide6.QtCore import QObject, Property, Signal, Slot, QProcess, QProcessEnvironment, QUrl, QTimer
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QDesktopServices
 from PySide6.QtQml import QQmlApplicationEngine
 
 from . import VERSION
@@ -17,6 +18,11 @@ from .contracts import wire,decode,MAX_MESSAGE,interpreter
 
 class Controller(QObject):
     changed=Signal()
+    snapshotChanged=Signal()
+    runtimeChanged=Signal()
+    jobsChanged=Signal()
+    updateChanged=Signal()
+    connectedChanged=Signal()
     noticeChanged=Signal()
     closed=Signal()
     def __init__(self,workspace):
@@ -24,6 +30,7 @@ class Controller(QObject):
         self.workspace=Path(workspace).resolve()
         self._state={}
         self._status={}
+        self._jobs=[]
         self._notice="Connecting to local runtime…"
         self._connected=False
         self._closing=False
@@ -53,16 +60,18 @@ class Controller(QObject):
         self.process.errorOccurred.connect(self.error)
         self.process.start()
 
-    @Property("QVariantMap",notify=changed)
+    @Property("QVariantMap",notify=updateChanged)
     def update(self): return self._update
     def update_error(self):
         self._update={"status":"error","message":"Update worker unavailable"}
+        self.updateChanged.emit()
         self.changed.emit()
     @Slot()
     def check_update(self):
         if self._closing or self.update_proc.state()!=QProcess.ProcessState.NotRunning:
             return
         self._update={"status":"checking","message":"Checking trusted release channel…"}
+        self.updateChanged.emit()
         self.changed.emit()
         env=QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONPATH",str(Path(__file__).resolve().parent.parent))
@@ -76,12 +85,15 @@ class Controller(QObject):
             self._update=json.loads(raw)
         except (ValueError,TypeError):
             self._update={"status":"error","message":"Update response unavailable"}
+        self.updateChanged.emit()
         self.changed.emit()
-    @Property("QVariantMap",notify=changed)
+    @Property("QVariantMap",notify=snapshotChanged)
     def snapshot(self): return self._state
-    @Property("QVariantMap",notify=changed)
+    @Property("QVariantMap",notify=runtimeChanged)
     def runtime(self): return self._status
-    @Property(bool,notify=changed)
+    @Property("QVariantList",notify=jobsChanged)
+    def jobs(self): return self._jobs
+    @Property(bool,notify=connectedChanged)
     def connected(self): return self._connected
     @Property(str,notify=noticeChanged)
     def notice(self): return self._notice
@@ -96,12 +108,14 @@ class Controller(QObject):
     def error(self,*args):
         self.notify("Runtime connection failed. Reopen Studio and inspect local workspace.")
         self._connected=False
+        self.connectedChanged.emit()
         self.changed.emit()
     def drain(self):
         # Retain only bounded, local diagnostic tail; never display environment secrets.
         self.process.readAllStandardError()
     def finished(self,*args):
         self._connected=False
+        self.connectedChanged.emit()
         self.changed.emit()
         if self._closing:
             self.closed.emit()
@@ -119,11 +133,19 @@ class Controller(QObject):
             kind=msg.get("type")
             if kind=="ready":
                 self._connected=True
+                self.connectedChanged.emit()
                 self.notify("Runtime online · local research only")
             elif kind=="status":
-                self._status=msg
+                rows=msg.pop("jobs",[])
+                if rows!=self._jobs:
+                    self._jobs=rows
+                    self.jobsChanged.emit()
+                if msg!=self._status:
+                    self._status=msg
+                    self.runtimeChanged.emit()
             elif kind=="snapshot":
                 self._state=msg["data"]
+                self.snapshotChanged.emit()
             elif kind=="ack":
                 self.notify("Job accepted: "+msg["job"][:8])
             elif kind in ("error","monitor_error"):
@@ -147,6 +169,28 @@ class Controller(QObject):
     @Slot(str)
     def cancel(self,job):
         self.send("cancel",job=job)
+    @Slot(str)
+    def copy_text(self,text):
+        QGuiApplication.clipboard().setText(text)
+        self.notify("Copied to clipboard")
+
+    @Slot()
+    def open_workspace(self):
+        if not self.workspace.is_dir() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.workspace))):
+            self.notify("Workspace folder is not available")
+
+    @Slot(str)
+    def open_job(self,job):
+        if not re.fullmatch(r"[a-f0-9]{32}",job):
+            self.notify("Invalid job ID")
+            return
+        path=(self.workspace/"jobs"/job).resolve()
+        if not path.is_relative_to(self.workspace) or not path.is_dir():
+            self.notify("Job folder is not available")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            self.notify("Could not open job folder")
+
     @Slot()
     def shutdown(self):
         if self._closing:
@@ -170,6 +214,7 @@ def main():
     default=Path(os.environ.get("LOCALAPPDATA",str(Path.home()/".local/share")))/"Foresight Studio"/"workspace"
     p.add_argument("--workspace",default=str(default))
     p.add_argument("--smoke",action="store_true")
+    p.add_argument("--smoke-screenshots",type=Path)
     args=p.parse_args()
     app=QGuiApplication([sys.argv[0]])
     app.setApplicationName("Foresight Studio")
@@ -185,9 +230,33 @@ def main():
         from PySide6.QtCore import QTimer
         timeout=QTimer()
         timeout.setSingleShot(True)
-        def check():
-            if controller.connected and controller.snapshot:
+        window=engine.rootObjects()[0]
+        visiting=False
+        pages=["overviewPage","predictionPage","trainingPage","dataPage","researchPage","operationsPage","updatesPage"]
+        def visit(index):
+            if index==len(pages):
                 controller.shutdown()
+                return
+            window.setProperty("page",index)
+            def assert_page():
+                stack=window.findChild(QObject,"pageStack")
+                page=window.findChild(QObject,pages[index])
+                if stack is None or page is None or stack.property("currentIndex")!=index or not page.property("visible"):
+                    print("Desktop navigation smoke failed:",pages[index],file=sys.stderr)
+                    app.exit(3)
+                    return
+                if args.smoke_screenshots:
+                    args.smoke_screenshots.mkdir(parents=True,exist_ok=True)
+                    image=window.grabWindow()
+                    if not image.isNull():
+                        image.save(str(args.smoke_screenshots/(pages[index]+".png")))
+                QTimer.singleShot(20,lambda:visit(index+1))
+            QTimer.singleShot(120,assert_page)
+        def check():
+            nonlocal visiting
+            if controller.connected and controller.snapshot and not visiting:
+                visiting=True
+                visit(0)
         controller.changed.connect(check)
         controller.closed.connect(app.quit)
         timeout.timeout.connect(lambda:app.exit(2))

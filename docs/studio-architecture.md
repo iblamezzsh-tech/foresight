@@ -74,3 +74,7 @@ The current candidate stages verified installers but does not execute them.
 The sequence floor lives in the local staging pointer and does not protect
 against a malicious local user deleting trusted state. Full TUF role separation
 and threshold signing remain future work.
+
+## Studio 0.2 desktop experience
+
+A cohesive dark research workstation with keyboard navigation (Ctrl+1 through Ctrl+7), semantic status labels, responsive scrollable pages, bounded native forecast rows and probability bars, explicit empty states and resource warnings. Completed datasets can be sent directly into training or prediction; model IDs are selectable from the registry. Operations supports queue filtering, job details, safe folder opening and clipboard actions. UI signals isolate changing resource telemetry from stable jobs and snapshot data. No AI algorithms, worker admission thresholds or update activation policies were changed. The Windows desktop smoke visits all seven pages before shutdown. The candidate still needs visual QA on actual Windows hardware.
