@@ -23,7 +23,19 @@ def contributions(row):
     return parts
 
 def annotate(report):
-    for row in report["forecasts"]:row["expert_contributions"]=contributions(row)
+    from .cognitive_core import ELIGIBLE
+    for row in report["forecasts"]:
+        parts=contributions(row)
+        row["expert_contributions"]=parts
+        # Keep the ledger-validated contribution_v1 payload byte-compatible.
+        # Role eligibility is scoped to this report model, not the frozen V0.9 claim.
+        if report.get("model_id") is not None:
+            cognitive=row.get("cognitive_core") is not None
+            row["contribution_roles"]={"model_id":report["model_id"],"arms":{
+                part["expert"]:{
+                    "role":"reference" if part["expert"]=="reference" else (
+                        "cognitive_input" if cognitive and part["expert"] in ELIGIBLE else "diagnostic_shadow"),
+                    "effective_weight":part["primary_weight"]} for part in parts}}
     return report
 
 def attach_feedback(path,report,bundle,cutoff):
