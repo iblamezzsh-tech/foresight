@@ -1,0 +1,52 @@
+name: Frozen reference characterization
+on:
+  push:
+    paths:
+      - 'foresight/**'
+      - 'tests/reference_characterization.py'
+      - 'tests/fixtures/current-reference-manifest.json'
+      - 'requirements-research-v09.txt'
+      - '.github/workflows/reference-characterization.yml'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: current
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 50ad4845aaea747f35eb23582b6e21d3d48d8d75
+          path: original
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a8b71dc346b02386e6da959d2af96f57ff4a8460
+          path: state
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Install original pinned dependencies in isolated venv
+        run: |
+          python -m venv "$RUNNER_TEMP/reference-venv"
+          "$RUNNER_TEMP/reference-venv/bin/python" -m pip install -r current/requirements-research-v09.txt
+      - name: Exact hex comparison twice in each source tree
+        env:
+          FORESIGHT_CHARACTERIZATION_REGISTRY: ${{ github.workspace }}/state/registry
+        run: |
+          set -euo pipefail
+          lscpu
+          "$RUNNER_TEMP/reference-venv/bin/python" -m threadpoolctl -i numpy scipy sklearn
+          status=0
+          for source in original current; do
+            echo "Reference source: $source"
+            PYTHONPATH="$GITHUB_WORKSPACE/$source" "$RUNNER_TEMP/reference-venv/bin/python" "$GITHUB_WORKSPACE/current/tests/reference_characterization.py" || status=1
+          done
+          exit "$status"
