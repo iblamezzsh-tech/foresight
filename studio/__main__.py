@@ -8,7 +8,7 @@ import sys
 import uuid
 import re
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QProcess, QProcessEnvironment, QUrl, QTimer
+from PySide6.QtCore import QObject, Property, Signal, Slot, QProcess, QProcessEnvironment, QUrl, QTimer, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QDesktopServices
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -219,6 +219,13 @@ def main():
     app=QGuiApplication([sys.argv[0]])
     app.setApplicationName("Foresight Studio")
     controller=Controller(args.workspace)
+    qml_errors=[]
+    if args.smoke:
+        def log_qt(mode,context,message):
+            if re.search(r"ReferenceError|TypeError|Unable to assign|Cannot assign|Binding loop|Cannot override|is not a type",message):
+                qml_errors.append(message)
+            print(message,file=sys.stderr)
+        qInstallMessageHandler(log_qt)
     engine=QQmlApplicationEngine()
     engine.rootContext().setContextProperty("studio",controller)
     engine.load(QUrl.fromLocalFile(str(Path(__file__).parent/"ui"/"Main.qml")))
@@ -234,22 +241,31 @@ def main():
         visiting=False
         pages=["overviewPage","predictionPage","trainingPage","dataPage","researchPage","operationsPage","updatesPage"]
         def visit(index):
-            if index==len(pages):
+            if index==len(pages)*2:
+                if qml_errors:
+                    print("QML binding failures:",qml_errors,file=sys.stderr)
+                    app.exit(4)
+                    return
                 controller.shutdown()
                 return
-            window.setProperty("page",index)
+            compact=index>=len(pages)
+            page_index=index%len(pages)
+            if index==len(pages):
+                window.setWidth(960)
+                window.setHeight(660)
+            window.setProperty("page",page_index)
             def assert_page():
                 stack=window.findChild(QObject,"pageStack")
-                page=window.findChild(QObject,pages[index])
-                if stack is None or page is None or stack.property("currentIndex")!=index or not page.property("visible"):
-                    print("Desktop navigation smoke failed:",pages[index],file=sys.stderr)
+                page=window.findChild(QObject,pages[page_index])
+                if stack is None or page is None or stack.property("currentIndex")!=page_index or not page.property("visible"):
+                    print("Desktop navigation smoke failed:",pages[page_index],file=sys.stderr)
                     app.exit(3)
                     return
                 if args.smoke_screenshots:
                     args.smoke_screenshots.mkdir(parents=True,exist_ok=True)
                     image=window.grabWindow()
                     if not image.isNull():
-                        image.save(str(args.smoke_screenshots/(pages[index]+".png")))
+                        image.save(str(args.smoke_screenshots/((("compact-" if compact else "wide-")+pages[page_index])+".png")))
                 QTimer.singleShot(20,lambda:visit(index+1))
             QTimer.singleShot(120,assert_page)
         def check():

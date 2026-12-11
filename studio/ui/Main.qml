@@ -114,7 +114,7 @@ ApplicationWindow {
         color: win.surface; border.color: win.line; border.width: 1; radius: 9
         Layout.fillWidth: true
     }
-    component Action: Button {
+    component StudioButton: Button {
         id: btn
         property bool primary: false
         hoverEnabled: true
@@ -148,11 +148,11 @@ ApplicationWindow {
             border.width: fld.activeFocus ? 2 : 1
         }
     }
-    component Status: Rectangle {
+    component StateChip: Rectangle {
         id: status
-        property string state: ""
-        property string label: win.friendly(state)
-        property color tint: win.tone(state)
+        property string code: ""
+        property string label: win.friendly(code)
+        property color tint: win.tone(code)
         implicitHeight: 24; implicitWidth: statusText.implicitWidth+26
         radius: 4; color: win.bg; border.color: win.line
         Row {
@@ -190,10 +190,10 @@ ApplicationWindow {
             anchors.margins: 18; spacing: 8
             Head { text: empty.heading; font.pixelSize: 16 }
             Caption { text: empty.message }
-            Action { visible: empty.actionText!==""; primary:true; text:empty.actionText; onClicked:empty.activated() }
+            StudioButton { visible: empty.actionText!==""; primary:true; text:empty.actionText; onClicked:empty.activated() }
         }
     }
-    component Page: ScrollView {
+    component WorkspacePage: ScrollView {
         id: scroll
         clip: true
         contentWidth: availableWidth
@@ -285,7 +285,7 @@ ApplicationWindow {
                 }
                 Item { Layout.fillHeight:true }
                 Rule {}
-                Status { state:studio.connected?"available":"unavailable"; label:studio.connected?"Local runtime":"Disconnected" }
+                StateChip { code:studio.connected?"available":"unavailable"; label:studio.connected?"Local runtime":"Disconnected" }
                 Caption { text:"Local workspace  /  v"+studio.version }
                 Caption { text:"Research only · No trading"; Layout.bottomMargin:4 }
             }
@@ -302,8 +302,8 @@ ApplicationWindow {
                         Eyebrow { text:win.sections[win.page].group+"  /  "+win.sections[win.page].name.toUpperCase() }
                         Label { text:win.sections[win.page].sub; color:win.ink; font.pixelSize:15; font.weight:Font.DemiBold }
                     }
-                    Status { state:win.run.active?"running":studio.connected?"available":"unavailable"; label:win.run.active?"Job running":studio.connected?"Runtime ready":"Runtime offline" }
-                    Action { text:"Workspace"; onClicked:studio.open_workspace() }
+                    StateChip { code:win.run.active?"running":studio.connected?"available":"unavailable"; label:win.run.active?"Job running":studio.connected?"Runtime ready":"Runtime offline" }
+                    StudioButton { text:"Workspace"; onClicked:studio.open_workspace() }
                 }
             }
             Rule {}
@@ -313,7 +313,7 @@ ApplicationWindow {
                 Layout.fillWidth:true; Layout.fillHeight:true; Layout.margins:20
                 currentIndex:win.page
 
-                Page {
+                WorkspacePage {
                     objectName:"overviewPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -324,7 +324,7 @@ ApplicationWindow {
                                 Head { text:"Research command center"; font.pixelSize:25 }
                                 Caption { text:"Live local runtime · Recorded scientific evidence, never simulated." }
                             }
-                            Action { primary:true; text:"New dataset"; onClicked:win.go(3) }
+                            StudioButton { primary:true; text:"New dataset"; onClicked:win.go(3) }
                         }
                         GridLayout {
                             Layout.fillWidth:true; columns:win.compact?2:4; columnSpacing:10; rowSpacing:10
@@ -364,7 +364,7 @@ ApplicationWindow {
                                             required property var modelData
                                             Layout.fillWidth:true
                                             Body { text:modelData.name; Layout.fillWidth:true }
-                                            Status { state:modelData.status }
+                                            StateChip { code:modelData.status }
                                         }
                                     }
                                     Caption { visible:!(win.snap.modules||[]).length; text:"Waiting for the first monitoring snapshot." }
@@ -382,13 +382,13 @@ ApplicationWindow {
                                             required property var modelData
                                             Layout.fillWidth:true
                                             Body { text:modelData.name.charAt(0).toUpperCase()+modelData.name.slice(1) }
-                                            Status { state:modelData.status }
+                                            StateChip { code:modelData.status }
                                         }
                                     }
                                     Rule {}
                                     Eyebrow { text:"ACTIVE OPERATION" }
                                     Body { text:win.activeJob()?win.friendly(win.activeJob().kind)+" · "+win.activeJob().id.slice(0,8):"No active job" }
-                                    Action { text:"View operations"; onClicked:win.go(5) }
+                                    StudioButton { text:"View operations"; onClicked:win.go(5) }
                                 }
                             }
                         }
@@ -407,7 +407,7 @@ ApplicationWindow {
                     }
                 }
 
-                Page {
+                WorkspacePage {
                     objectName:"predictionPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -430,15 +430,15 @@ ApplicationWindow {
                                 }
                                 Field { text:win.modelId; placeholderText:"24-character model ID"; onTextEdited:win.modelId=text; Accessible.name:"Model ID" }
                                 RowLayout {
-                                    Action { text:"Queue forecast"; primary:true; enabled:studio.connected && win.dataPath.trim()!=="" && /^[a-f0-9]{24}$/.test(win.modelId); onClicked:studio.submit("forecast",JSON.stringify({prices:win.dataPath,model:win.modelId})) }
-                                    Action { text:"Browse models"; onClicked:win.go(4) }
+                                    StudioButton { text:"Queue forecast"; primary:true; enabled:studio.connected && win.dataPath.trim()!=="" && /^[a-f0-9]{24}$/.test(win.modelId); onClicked:studio.submit("forecast",JSON.stringify({prices:win.dataPath,model:win.modelId})) }
+                                    StudioButton { text:"Browse models"; onClicked:win.go(4) }
                                     Item { Layout.fillWidth:true }
                                 }
                             }
                         }
                         RowLayout {
                             Head { text:"Recorded probabilities"; font.pixelSize:18 }
-                            Status { state:win.snap.target_status||""; label:win.snap.target_status?win.friendly(win.snap.target_status):"No report" }
+                            StateChip { code:win.snap.target_status||""; label:win.snap.target_status?win.friendly(win.snap.target_status):"No report" }
                         }
                         Caption { text:"Origin "+win.value(win.snap.origin)+" · Displaying up to 100 native forecast rows; probability of upward move is not a trading instruction." }
                         Field { placeholderText:"Filter by ticker…"; text:win.forecastFilter; onTextEdited:win.forecastFilter=text; Accessible.name:"Filter forecasts" }
@@ -478,7 +478,7 @@ ApplicationWindow {
                                                 }
                                                 Label { text:win.percent(modelData.p_up); color:win.ink; font.weight:Font.DemiBold }
                                             }
-                                            Item { Layout.fillWidth:true; Layout.preferredWidth:100; implicitHeight:24; Status { state:modelData.status; anchors.verticalCenter:parent.verticalCenter } }
+                                            Item { Layout.fillWidth:true; Layout.preferredWidth:100; implicitHeight:24; StateChip { code:modelData.status; anchors.verticalCenter:parent.verticalCenter } }
                                         }
                                     }
                                 }
@@ -487,7 +487,7 @@ ApplicationWindow {
                     }
                 }
 
-                Page {
+                WorkspacePage {
                     objectName:"trainingPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -508,8 +508,8 @@ ApplicationWindow {
                                 Field { id:holdout; placeholderText:"YYYY-MM-DD"; Accessible.name:"Optional holdout start" }
                                 Caption { text:"The engine validates the holdout and tracks experimental history. A successful fit is not proof of predictive edge." }
                                 RowLayout {
-                                    Action { primary:true; text:"Queue training"; enabled:studio.connected && win.dataPath.trim()!=="" && (!holdout.text||/^\d{4}-\d{2}-\d{2}$/.test(holdout.text)); onClicked:studio.submit("train",JSON.stringify({prices:win.dataPath,holdout_start:holdout.text})) }
-                                    Action { text:"View job queue"; onClicked:win.go(5) }
+                                    StudioButton { primary:true; text:"Queue training"; enabled:studio.connected && win.dataPath.trim()!=="" && (!holdout.text||/^\d{4}-\d{2}-\d{2}$/.test(holdout.text)); onClicked:studio.submit("train",JSON.stringify({prices:win.dataPath,holdout_start:holdout.text})) }
+                                    StudioButton { text:"View job queue"; onClicked:win.go(5) }
                                 }
                             }
                         }
@@ -517,7 +517,7 @@ ApplicationWindow {
                     }
                 }
 
-                Page {
+                WorkspacePage {
                     objectName:"dataPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -534,7 +534,7 @@ ApplicationWindow {
                                     ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"START DATE" }; Field { id:startDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"Start date" } }
                                     ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"END DATE" }; Field { id:endDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"End date" } }
                                 }
-                                Action {
+                                StudioButton {
                                     primary:true; text:"Queue data collection"
                                     enabled:studio.connected && symbols.text.trim()!=="" && /^\d{4}-\d{2}-\d{2}$/.test(startDate.text) && /^\d{4}-\d{2}-\d{2}$/.test(endDate.text) && startDate.text<endDate.text
                                     onClicked:studio.submit("market",JSON.stringify({symbols:symbols.text.trim().toUpperCase().split(/\s+/),start:startDate.text,end:endDate.text}))
@@ -551,7 +551,7 @@ ApplicationWindow {
                                     Head { text:"Synthetic demo"; font.pixelSize:16 }
                                     Caption { text:"Generate test prices without a market download. Not real market evidence." }
                                 }
-                                Action { text:"Create demo"; enabled:studio.connected; onClicked:studio.submit("demo","{}") }
+                                StudioButton { text:"Create demo"; enabled:studio.connected; onClicked:studio.submit("demo","{}") }
                             }
                         }
                         Head { text:"Completed datasets"; font.pixelSize:18 }
@@ -565,13 +565,13 @@ ApplicationWindow {
                                     anchors.fill:parent; anchors.margins:12; spacing:7
                                     RowLayout {
                                         Body { text:(modelData.kind==="demo"?"Synthetic dataset":"Market dataset")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
-                                        Status { state:"completed" }
+                                        StateChip { code:"completed" }
                                     }
                                     RowLayout {
                                         Caption { text:win.jobPath(modelData); elide:Text.ElideMiddle; maximumLineCount:1 }
-                                        Action { text:"Train"; onClicked:win.useData(win.jobPath(modelData),2) }
-                                        Action { text:"Predict"; onClicked:win.useData(win.jobPath(modelData),1) }
-                                        Action { text:"Copy path"; onClicked:studio.copy_text(win.jobPath(modelData)) }
+                                        StudioButton { text:"Train"; onClicked:win.useData(win.jobPath(modelData),2) }
+                                        StudioButton { text:"Predict"; onClicked:win.useData(win.jobPath(modelData),1) }
+                                        StudioButton { text:"Copy path"; onClicked:studio.copy_text(win.jobPath(modelData)) }
                                     }
                                 }
                             }
@@ -579,7 +579,7 @@ ApplicationWindow {
                     }
                 }
 
-                Page {
+                WorkspacePage {
                     objectName:"researchPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -609,8 +609,8 @@ ApplicationWindow {
                                             Body { text:modelData.model_id; font.weight:Font.DemiBold; elide:Text.ElideMiddle; maximumLineCount:1 }
                                             Caption { text:"Version "+win.value(modelData.version)+" · "+win.value(modelData.horizon)+" sessions · Historical evidence: "+win.value(modelData.historical_evidence) }
                                         }
-                                        Action { text:"Copy ID"; onClicked:studio.copy_text(modelData.model_id) }
-                                        Action { primary:true; text:"Use model"; onClicked:win.useModel(modelData.model_id) }
+                                        StudioButton { text:"Copy ID"; onClicked:studio.copy_text(modelData.model_id) }
+                                        StudioButton { primary:true; text:"Use model"; onClicked:win.useModel(modelData.model_id) }
                                     }
                                 }
                             }
@@ -618,7 +618,7 @@ ApplicationWindow {
                     }
                 }
 
-                Page {
+                WorkspacePage {
                     objectName:"operationsPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -653,9 +653,9 @@ ApplicationWindow {
                                             Body { text:win.friendly(modelData.kind)+"  /  "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
                                             Caption { text:modelData.detail||modelData.created; maximumLineCount:1; elide:Text.ElideRight }
                                         }
-                                        Status { state:modelData.state }
-                                        Action { text:"Details"; onClicked:{win.chosenJob=modelData; jobDialog.open()} }
-                                        Action { text:"Cancel"; visible:modelData.state==="queued"; onClicked:studio.cancel(modelData.id) }
+                                        StateChip { code:modelData.state }
+                                        StudioButton { text:"Details"; onClicked:{win.chosenJob=modelData; jobDialog.open()} }
+                                        StudioButton { text:"Cancel"; visible:modelData.state==="queued"; onClicked:studio.cancel(modelData.id) }
                                     }
                                 }
                             }
@@ -670,14 +670,14 @@ ApplicationWindow {
                                 RowLayout {
                                     anchors.fill:parent; anchors.margins:12
                                     ColumnLayout { Layout.fillWidth:true; Body { text:modelData.key }; Caption { text:"Opened "+win.value(modelData.opened_at) } }
-                                    Status { state:"fail"; label:String(modelData.occurrences)+" occurrences" }
+                                    StateChip { code:"fail"; label:String(modelData.occurrences)+" occurrences" }
                                 }
                             }
                         }
                     }
                 }
 
-                Page {
+                WorkspacePage {
                     objectName:"updatesPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
@@ -693,11 +693,11 @@ ApplicationWindow {
                                         Eyebrow { text:"INSTALLED VERSION" }
                                         Label { text:"Studio "+studio.version; color:win.ink; font.pixelSize:26; font.weight:Font.DemiBold }
                                     }
-                                    Status { state:studio.update.status||""; label:win.friendly(studio.update.status) }
+                                    StateChip { code:studio.update.status||""; label:win.friendly(studio.update.status) }
                                 }
                                 Rule {}
                                 Body { text:studio.update.message||"No update information" }
-                                Action { primary:true; text:studio.update.status==="checking"?"Checking…":"Check for updates"; enabled:studio.update.status!=="checking"; onClicked:studio.check_update() }
+                                StudioButton { primary:true; text:studio.update.status==="checking"?"Checking…":"Check for updates"; enabled:studio.update.status!=="checking"; onClicked:studio.check_update() }
                                 Caption { text:"The configured channel is checked hourly. Installers must pass signature and digest verification. Never install an unsigned update." }
                             }
                         }
@@ -709,8 +709,8 @@ ApplicationWindow {
                                 Caption { text:"LOCAL WORKSPACE" }
                                 Body { text:studio.workspacePath }
                                 RowLayout {
-                                    Action { text:"Open folder"; onClicked:studio.open_workspace() }
-                                    Action { text:"Copy path"; onClicked:studio.copy_text(studio.workspacePath) }
+                                    StudioButton { text:"Open folder"; onClicked:studio.open_workspace() }
+                                    StudioButton { text:"Copy path"; onClicked:studio.copy_text(studio.workspacePath) }
                                 }
                                 Rule {}
                                 Caption { text:"Trust root: updates/release-trust.pub next to the workspace. Models and research data are stored separately from the installed application. Back up before switching runtimes." }
@@ -740,13 +740,13 @@ ApplicationWindow {
             width:parent.width; spacing:10
             Eyebrow { text:"JOB ID" }
             Body { text:win.chosenJob?win.chosenJob.id:"—" }
-            Status { state:win.chosenJob?win.chosenJob.state:"" }
+            StateChip { code:win.chosenJob?win.chosenJob.state:"" }
             Body { text:win.chosenJob?win.value(win.chosenJob.detail):"—" }
             Caption { text:"Created "+(win.chosenJob?win.value(win.chosenJob.created):"—") }
             Caption { text:"Native logs are stored in the job directory. A completed job is not proof of predictive skill." }
             RowLayout {
-                Action { text:"Copy ID"; enabled:!!win.chosenJob; onClicked:studio.copy_text(win.chosenJob.id) }
-                Action { text:"Open job folder"; enabled:!!win.chosenJob && win.chosenJob.state!=="queued"; onClicked:studio.open_job(win.chosenJob.id) }
+                StudioButton { text:"Copy ID"; enabled:!!win.chosenJob; onClicked:studio.copy_text(win.chosenJob.id) }
+                StudioButton { text:"Open job folder"; enabled:!!win.chosenJob && win.chosenJob.state!=="queued"; onClicked:studio.open_job(win.chosenJob.id) }
             }
         }
     }

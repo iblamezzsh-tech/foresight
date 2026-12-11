@@ -22,6 +22,6 @@ $env:QT_QPA_PLATFORM = "offscreen"
 $smoke = Join-Path $env:RUNNER_TEMP ("foresight-smoke-" + [guid]::NewGuid())
 Push-Location $env:RUNNER_TEMP
 try {
-    & $runtime -m studio --smoke --workspace $smoke
+    & $runtime -m studio --smoke --workspace $smoke --smoke-screenshots (Join-Path $repo "build\ui-screenshots")
     if ($LASTEXITCODE -ne 0) { throw "Desktop runtime smoke failed" }
 } finally { Pop-Location }
