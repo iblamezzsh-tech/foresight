@@ -1,10 +1,10 @@
 # Confirmatory evaluation protocol (preregistration template)
 
-Status: **not activated**. No confirmatory exposure is authorized until the maintainer registers the fields below and verifies the authentic frozen reference with PR1. This is a documentation contract, not an implementation of a new scorer, clock, or ledger.
+Status: **not activated**. No confirmatory exposure is authorized until the maintainer registers the fields below and verifies the frozen reference golden and records its provenance classification with PR1. This is a documentation contract, not an implementation of a new scorer, clock, or ledger.
 
 ## Model, target and registration
 
-- Register exactly one candidate family/version/model ID (`2.0-cognitive`) and one authentic frozen V0.9 reference model ID, original commit, bundle hash and original runtime lock. No refit, replacement, or fallback to a current characterization.
+- Register exactly one candidate family/version/model ID (`2.0-cognitive`) and one frozen reference model ID, source commit, bundle hash and runtime lock. The comparator is the frozen reference (authentic V0.9, or current-reference characterization as recorded in the manifest). Authentic frozen V0.9 requires original artifact and verified replay evidence; a current-reference characterization must be labeled as such and must not claim authentic V0.9 equivalence. Select and verify the comparator before preregistration; no refit, replacement, or comparator switching after registration.
 - Register exact universe (symbols and instrument IDs), price and event snapshot hashes, observation cutoff policy, execution runtime, code/data/contract hashes, evaluator identity, script hash, window ID and registration timestamp before the first origin. Use identical origin, symbol, target and outcome definition for both models.
 - Target: strictly positive adjusted close-to-close return over three exchange sessions. No execution/slippage/return claims. Register settlement policy, complete cohort definition and missing data rule in advance.
 - Register the exact future start/end exchange-session dates and fixed analysis date after all three-session labels mature. No tuning or model choice using this window.
@@ -37,4 +37,4 @@ Before first forecast, record the registration fields above in an immutable revi
 
 ## Decision and limitations
 
-If original golden evidence, registration, complete paired data, minimum dates, maturity, or sealing is absent, the result is insufficient evidence. If the prespecified upper bound is not below zero, do not claim superiority. No predictive edge is established by this template; even a future successful comparison is not trading approval, investment advice, or automatic promotion. Maintainer review is required before activation. This protocol does not change existing exploratory gates or scoring implementations.
+If verified golden evidence for the registered reference classification, registration, complete paired data, minimum dates, maturity, or sealing is absent, the result is insufficient evidence. If the prespecified upper bound is not below zero, do not claim superiority. No predictive edge is established by this template; even a future successful comparison is not trading approval, investment advice, or automatic promotion. Maintainer review is required before activation. This protocol does not change existing exploratory gates or scoring implementations.
