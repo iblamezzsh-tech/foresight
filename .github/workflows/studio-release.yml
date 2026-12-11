@@ -1,0 +1,67 @@
+name: Studio signed release
+on:
+  workflow_dispatch:
+    inputs:
+      validation_run:
+        description: Successful Studio validation run ID for this exact main commit
+        required: true
+        type: string
+      sequence:
+        description: Strictly increasing positive release sequence
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: studio-signed-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    environment: studio-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact tested main commit and retrieve candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.validation_run }}
+          RELEASE_SEQUENCE: ${{ inputs.sequence }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$RELEASE_SEQUENCE" =~ ^[1-9][0-9]*$ ]]
+          VERSION=$(python -c 'from studio import VERSION; print(VERSION)')
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          python -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/run.json")); assert d["head_sha"]==os.environ["GITHUB_SHA"] and d["head_branch"]=="main" and d["event"]=="push" and d["conclusion"]=="success" and d["path"]==".github/workflows/studio.yml"'
+          gh run download "$RUN_ID" --name "ForesightStudio-windows-candidate-$VERSION" --dir dist
+          test -f "dist/ForesightStudio-$VERSION.exe"
+          echo "STUDIO_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: python -m pip install cryptography==44.0.3
+      - name: Sign candidate using protected release environment
+        env:
+          SIGNING_KEY_B64: ${{ secrets.STUDIO_SIGNING_KEY_B64 }}
+          TRUST_KEY_HEX: ${{ vars.STUDIO_TRUST_KEY_HEX }}
+          RELEASE_SEQUENCE: ${{ inputs.sequence }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/studio-signing.key"
+          trap 'rm -f "$KEY"' EXIT
+          python -c 'import os,base64; from pathlib import Path; k=base64.b64decode(os.environ["SIGNING_KEY_B64"],validate=True); assert len(k)==32; Path(os.environ["RUNNER_TEMP"]+"/studio-signing.key").write_bytes(k)'
+          python distribution/sign_release.py --key "$KEY" --sequence "$RELEASE_SEQUENCE" --version "$STUDIO_VERSION" --installer "dist/ForesightStudio-$STUDIO_VERSION.exe"
+          python -c 'import os; from pathlib import Path; assert Path("dist/release-trust.pub").read_bytes().hex()==os.environ["TRUST_KEY_HEX"].lower()'
+      - name: Publish version tag and signed assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "studio-v$STUDIO_VERSION" --target "$GITHUB_SHA" --title "Foresight Studio $STUDIO_VERSION" --notes "Validated Windows candidate. Signed manifest and installer. Independently pin the release trust key." --latest "dist/ForesightStudio-$STUDIO_VERSION.exe" dist/studio-release.json dist/studio-release.sig

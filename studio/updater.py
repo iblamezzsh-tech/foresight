@@ -18,7 +18,7 @@ from .persistence import atomic_json,WorkspaceLock
 from .update_verifier import verify_manifest,verify_release
 
 REPO="iblamezzsh-tech/foresight"
-API="https://api.github.com/repos/"+REPO+"/releases/latest"
+API="https://api.github.com/repos/"+REPO+"/releases?per_page=50"
 
 
 def key_from(root):
@@ -103,7 +103,10 @@ def stage(root):
         pointer=root/"staged.json"
         prior=json.loads(pointer.read_text()) if pointer.exists() else {"sequence":0}
         with requests.Session() as session:
-            release=json.loads(limited(session,API,"application/vnd.github+json",2*1024**2))
+            releases=json.loads(limited(session,API,"application/vnd.github+json",4*1024**2))
+            release=next((x for x in releases if str(x.get("tag_name","")).startswith("studio-v") and not x.get("draft") and not x.get("prerelease")),None)
+            if release is None:
+                return {"status":"unavailable","message":"No published stable Studio release"}
             assets=asset_urls(release)
             if not {"studio-release.json","studio-release.sig"}<=assets.keys():
                 return {"status":"unavailable","message":"No signed Studio release in current stable channel"}

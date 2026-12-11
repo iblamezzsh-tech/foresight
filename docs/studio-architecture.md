@@ -84,3 +84,31 @@ A cohesive dark research workstation with keyboard navigation (Ctrl+1 through Ct
 The initial installer shortcut anchors a launcher in the initial runtime. Subsequent signed installers run silently into fresh version slots, without replacing the shortcut or workspace. A disposable workspace smoke probe precedes activation; a startup handshake commits the active slot only when the new UI and monitor are ready. Failed candidate sequences are blocked and the old slot is retained. No automatic data-schema migration or rollback of research writes is permitted. Update installation is opt-in (checkbox); private repository access uses per-user Windows DPAPI and independently pinned Ed25519 key. Signed release channel still needs operator provisioning. Old bootstrap runtime must not be uninstalled. Recovery covers activation failure, not arbitrary later application bugs or malicious local tampering.
 
 Update shutdown uses an atomic supervisor idle handshake, not a stale UI resource reading. Automatic installation is explicitly enabled in Settings. Windows CI also attempts real silent installation of the signed candidate into a disposable slot and verifies the old runtime and workspace remain unchanged.
+
+
+## First installation and signed release provisioning
+
+1. Run the validated 0.3 installer once. Keep its initial bootstrap slot;
+   all future signed updates use the stable shortcut and fresh slots.
+2. A maintainer generates a signing key offline using
+   python -m distribution.generate_release_key --out <private-path>.
+   Store the base64 of that raw private key in GitHub's protected
+   studio-release environment as STUDIO_SIGNING_KEY_B64; set the verified
+   public hex as STUDIO_TRUST_KEY_HEX environment variable. Never commit
+   the key or paste it into chat. Keep a secure offline backup.
+3. After a main push's Studio validation succeeds, manually dispatch
+   Studio signed release with that exact run ID and a monotonically increasing
+   sequence. It signs the already-tested Windows candidate, not an untested
+   rebuild. Existing tag cannot be replaced by this workflow.
+4. In Software Updates, pin the independently verified public hex and,
+   for a private repository, save a fine-grained read-only Contents token.
+   Enable automatic installation if desired. Thereafter no manual installer
+   download is required for compatible signed releases.
+5. Release scripts must bump studio.VERSION. The Windows artifact name and
+   installer version derive from that value in CI.
+
+A working signed channel requires the maintainer's secret/variable and a real
+published release. CI fixtures deliberately use throwaway keys. The bootstrap
+is not silently replaced, and no update is allowed while a native job is
+queued/running. Full automatic publishing on every main commit is intentionally
+not enabled: only explicitly validated and signed versions are distributed.
