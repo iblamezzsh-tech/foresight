@@ -111,6 +111,11 @@ def stage(root):
             signature=limited(session,assets["studio-release.sig"],"application/octet-stream",64)
             # Authenticate before trusting sequence, size or asset name.
             m=verify_manifest(raw,signature,public,0)
+            launcher_state=root.parent/"active-runtime.json"
+            if launcher_state.is_file():
+                blocked=json.loads(launcher_state.read_text()).get("blocked_sequence",0)
+                if m["sequence"]<=blocked:
+                    return {"status":"blocked","message":"Previous activation failed; a newer signed release is required"}
             if m["sequence"]<prior["sequence"]:
                 raise ValueError("Release sequence below previously accepted floor")
             if version_tuple(m["version"])<=version_tuple(VERSION):

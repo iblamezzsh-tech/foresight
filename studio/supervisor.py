@@ -140,7 +140,14 @@ def run(root):
                     req=msg.get("id")
                     try:
                         action=msg.get("action")
-                        if action=="shutdown":
+                        if action=="prepare_update":
+                            if closing or active or jobs.next():
+                                emit({"type":"update_busy","id":req})
+                            else:
+                                closing=True
+                                emit({"type":"update_ready","id":req})
+                                break
+                        elif action=="shutdown":
                             if active:
                                 raise ValueError("Running job must finish before normal shutdown")
                             closing=True

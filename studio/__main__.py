@@ -34,9 +34,14 @@ class Controller(QObject):
         self._status={}
         self._jobs=[]
         self._notice="Connecting to local runtime…"
+        try:
+            self._launch_message=json.loads((self.workspace.parent/"launch-status.json").read_text()).get("message","")
+        except (OSError,ValueError,AttributeError):
+            self._launch_message=""
         self._connected=False
         self._closing=False
         self._apply=False
+        self._update_request=None
         self._managed=os.environ.get("FORESIGHT_MANAGED_LAUNCH")=="1"
         self._activation_pending=False
         self._buf=b""
@@ -75,7 +80,7 @@ class Controller(QObject):
     def managed(self): return self._managed
     @Property(bool,notify=updateChanged)
     def updateReady(self):
-        return self._managed and not self._activation_pending and not self._closing and self._update.get("status")=="staged" and self._connected and not self._status.get("active") and not any(j["state"] in ("queued","running") for j in self._jobs)
+        return self._managed and bool(self._status) and self._update_request is None and not self._activation_pending and not self._closing and self._update.get("status")=="staged" and self._connected and not self._status.get("active") and not any(j["state"] in ("queued","running") for j in self._jobs)
     @Property("QVariantMap",notify=updateChanged)
     def update(self): return self._update
     @Slot(str,str)
@@ -101,8 +106,10 @@ class Controller(QObject):
         if not self.updateReady:
             self.notify("Finish queued and running jobs before applying a verified update")
             return
-        self._apply=True
-        self.shutdown()
+        self._update_request=uuid.uuid4().hex
+        self.process.write(wire({"action":"prepare_update","id":self._update_request}))
+        self.updateChanged.emit()
+        self.notify("Checking that the workspace is idle…")
     @Slot()
     def maybe_apply(self):
         if self.updateReady and self._auto_apply:
@@ -111,8 +118,13 @@ class Controller(QObject):
     def autoApply(self): return self._auto_apply
     @Slot(bool)
     def set_auto_apply(self,value):
+        try:
+            atomic_json(self._update_dir/"preferences.json",{"auto_apply":value})
+        except OSError:
+            self.notify("Could not save update preference")
+            self.updateChanged.emit()
+            return
         self._auto_apply=value
-        atomic_json(self._update_dir/"preferences.json",{"auto_apply":value})
         self.updateChanged.emit()
         self.maybe_apply()
     def update_error(self):
@@ -172,7 +184,7 @@ class Controller(QObject):
         self.connectedChanged.emit()
         self.changed.emit()
         if self._closing:
-            if self._apply:
+            if self._apply and args and args[0]==0:
                 QGuiApplication.exit(42)
             else:
                 self.closed.emit()
@@ -191,7 +203,7 @@ class Controller(QObject):
             if kind=="ready":
                 self._connected=True
                 self.connectedChanged.emit()
-                self.notify("Runtime online · local research only")
+                self.notify(self._launch_message or "Runtime online · local research only")
             elif kind=="status":
                 rows=msg.pop("jobs",[])
                 if rows!=self._jobs:
@@ -203,6 +215,16 @@ class Controller(QObject):
             elif kind=="snapshot":
                 self._state=msg["data"]
                 self.snapshotChanged.emit()
+            elif kind=="update_ready" and msg.get("id")==self._update_request:
+                self._apply=True
+                self._closing=True
+                self.update_timer.stop()
+                self.notify("Installing verified update after runtime shutdown…")
+            elif kind=="update_busy" and msg.get("id")==self._update_request:
+                self._update_request=None
+                self._status={}
+                self.runtimeChanged.emit()
+                self.notify("Update deferred until queued and running jobs finish")
             elif kind=="ack":
                 self.notify("Job accepted: "+msg["job"][:8])
             elif kind in ("error","monitor_error"):
@@ -215,7 +237,7 @@ class Controller(QObject):
             self.notify("Oversized runtime message")
 
     def send(self,action,**kw):
-        if not self._connected or self._closing or self._activation_pending:
+        if not self._connected or self._closing or self._activation_pending or self._update_request is not None:
             self.notify("Runtime is not accepting commands")
             return
         self.process.write(wire({"action":action,"id":uuid.uuid4().hex,**kw}))
@@ -252,7 +274,7 @@ class Controller(QObject):
 
     @Slot()
     def shutdown(self):
-        if self._closing:
+        if self._closing or self._update_request is not None:
             return
         if self._status.get("active"):
             self.notify("A native job is running. Finish it before closing Studio.")

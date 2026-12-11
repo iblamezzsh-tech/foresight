@@ -48,9 +48,15 @@ def read_state(root,initial):
     state=json.loads(path.read_text(encoding="utf-8"))
     if set(state)!={"active","previous","pending","blocked_sequence"}:
         raise ValueError("Invalid launcher state")
-    runtime(root,state["active"])
-    if state["previous"] is not None:
+    try:
+        runtime(root,state["active"])
+    except ValueError:
+        if state["previous"] is None:
+            raise
         runtime(root,state["previous"])
+        state["active"]=state["previous"]
+        state["previous"]=None
+        save(root,state)
     if state["pending"] is not None:
         pending=state["pending"]
         if set(pending)!={"slot","sequence"} or not SLOT.fullmatch(pending["slot"]) or type(pending["sequence"]) is not int:
@@ -170,6 +176,7 @@ def run(root,initial,workspace):
                 return code
             # UI has exited only after supervisor drained. No updates while a
             # foreign supervisor or native worker owns the same workspace.
+            trial=None
             try:
                 with WorkspaceLock(workspace/".supervisor.lock"),WorkspaceLock(workspace/".native-writer.lock"):
                     slot=prepare(root,state)
@@ -206,6 +213,9 @@ def run(root,initial,workspace):
                     return code
                 # Re-enter current version; it will discover the next update.
             except Exception as exc:
+                if trial is not None and trial.poll() is None and state.get("pending"):
+                    trial.terminate()
+                    trial.wait(timeout=30)
                 pending=state.get("pending")
                 if pending:
                     state["blocked_sequence"]=max(state["blocked_sequence"],pending["sequence"])

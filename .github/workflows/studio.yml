@@ -51,6 +51,8 @@ jobs:
           if (-not (Test-Path $compiler)) { throw "Inno Setup compiler unavailable" }
           & $compiler distribution/installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
+      - name: Exercise signed installer and recovery in an isolated workspace
+        run: python -m distribution.test_install dist/ForesightStudio-0.3.0.exe
       - uses: actions/upload-artifact@v4
         with:
           name: ForesightStudio-windows-candidate-0.3.0
