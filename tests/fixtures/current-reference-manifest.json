@@ -1,0 +1,28 @@
+{
+  "classification": "current-reference characterization",
+  "authentic_v09_replay": false,
+  "limitation": "Original December 9 2026 price/OHLC and FRED snapshots are not archived in recovered genesis. Synthetic inputs do not reproduce the original observed forecasts. This characterization is not evidence of market skill.",
+  "model_id": "b2a08f6413ca3637d657a4b3",
+  "artifact_sha256": "70466799a58b6f353a75cc7ad2e5f2725b016f19b58ed59d4fd72d8da5d2228b",
+  "artifact_source_commit": "a8b71dc346b02386e6da959d2af96f57ff4a8460",
+  "original_source_commit": "50ad4845aaea747f35eb23582b6e21d3d48d8d75",
+  "characterized_source_commit": "442563c97f54e1c866ea9658dd78b5ede8ee319a",
+  "recorded_evidence_run": 48712971844,
+  "python": "3.11.18",
+  "runtime_lock": "requirements-research-v09.txt",
+  "fixture": {
+    "type": "synthetic_ohlc_macro_not_original_snapshot",
+    "seed": 20261209,
+    "start": "2016-01-01",
+    "as_of": "2026-12-09",
+    "horizon": 3
+  },
+  "expected_p_up_hex": {
+    "AAPL": "0x1.1514a77a2313dp-1",
+    "AMZN": "0x1.0f59510701fb0p-1",
+    "GOOGL": "0x1.1ad28246cc1c0p-1",
+    "META": "0x1.1083c7b16b313p-1",
+    "MSFT": "0x1.127dd5f593dbdp-1",
+    "NVDA": "0x1.1428b687f4fbep-1"
+  }
+}
