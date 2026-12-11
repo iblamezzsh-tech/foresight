@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from studio import VERSION
 from studio.updater import stage,staged,asset_urls
 from studio.persistence import atomic_json
 
@@ -32,16 +33,18 @@ class UpdaterTests(unittest.TestCase):
             (root/"release-trust.pub").write_bytes(key.public_key().public_bytes(Encoding.Raw,PublicFormat.Raw))
             dest=root/"release-2"
             dest.mkdir()
-            path=dest/"ForesightStudio-0.1.1.exe"
+            major,minor,patch_version=map(int,VERSION.split("."))
+            newer=f"{major}.{minor}.{patch_version+1}"
+            path=dest/f"ForesightStudio-{newer}.exe"
             path.write_bytes(b"candidate")
-            m={"schema":1,"channel":"stable","sequence":2,"version":"0.1.1","filename":path.name,
+            m={"schema":1,"channel":"stable","sequence":2,"version":newer,"filename":path.name,
                "expires":(datetime.now(timezone.utc)+timedelta(days=1)).isoformat(),
                "sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"size":path.stat().st_size}
             raw=json.dumps(m).encode()
             (dest/"studio-release.json").write_bytes(raw)
             (dest/"studio-release.sig").write_bytes(key.sign(raw))
             atomic_json(root/"staged.json",{"sequence":2,"filename":path.name})
-            self.assertEqual(staged(root)["version"],"0.1.1")
+            self.assertEqual(staged(root)["version"],newer)
             path.write_bytes(b"corrupted")
             with self.assertRaises(ValueError):
                 staged(root)
