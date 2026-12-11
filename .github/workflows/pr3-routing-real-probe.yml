@@ -1,0 +1,111 @@
+name: Read-only combined routing and real-data budget probe
+on:
+  push:
+    branches: [audit/pr3-routing-real-probe]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: driver
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 50ad4845aaea747f35eb23582b6e21d3d48d8d75
+          path: original
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a8b71dc346b02386e6da959d2af96f57ff4a8460
+          path: state
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11.18'
+      - name: Separate locked environments
+        run: |
+          python -m venv "$RUNNER_TEMP/original-venv"
+          python -m venv "$RUNNER_TEMP/driver-venv"
+          for v in original-venv driver-venv; do
+            "$RUNNER_TEMP/$v/bin/python" -m pip install -r driver/requirements-research-v09.txt
+          done
+      - name: Compare real CLI routing to direct original CLI
+        run: |
+          set -euo pipefail
+          export ROOT="$RUNNER_TEMP/route"
+          export DRIVER="$GITHUB_WORKSPACE/driver"
+          export ORIGINAL="$GITHUB_WORKSPACE/original"
+          export REF_PY="$RUNNER_TEMP/original-venv/bin/python"
+          export DRIVER_PY="$RUNNER_TEMP/driver-venv/bin/python"
+          mkdir -p "$ROOT"
+          cp -a state/registry "$ROOT/registry"
+          PYTHONPATH="$DRIVER" "$DRIVER_PY" - <<'PY'
+          import os, runpy, json, hashlib
+          from pathlib import Path
+          root=Path(os.environ["ROOT"])
+          d=Path(os.environ["DRIVER"])
+          m=json.loads((d/"tests/fixtures/current-reference-manifest.json").read_text())
+          fixture=runpy.run_path(str(d/"tests/reference_characterization.py"))["fixture"]
+          p,e=fixture(m)
+          p.to_csv(root/"prices.csv",index=False)
+          e.to_csv(root/"events.csv",index=False)
+          hashes={str(f.relative_to(root/"registry")):hashlib.sha256(f.read_bytes()).hexdigest() for f in (root/"registry").rglob("*") if f.is_file()}
+          (root/"hashes-before.json").write_text(json.dumps(hashes))
+          PY
+          cd "$ORIGINAL"
+          "$REF_PY" -m foresight forecast --model-id b2a08f6413ca3637d657a4b3 --registry "$ROOT/registry" --prices "$ROOT/prices.csv" --events "$ROOT/events.csv" --as-of 2026-12-09 > "$ROOT/direct.json"
+          cd "$DRIVER"
+          "$DRIVER_PY" -m foresight forecast --registry "$ROOT/registry" --prices "$ROOT/prices.csv" --events "$ROOT/events.csv" --as-of 2026-12-09 --reference-python "$REF_PY" --reference-source "$ORIGINAL" > "$ROOT/routed.json"
+          "$DRIVER_PY" - <<'PY'
+          import os,json,hashlib
+          from pathlib import Path
+          root=Path(os.environ["ROOT"])
+          direct=json.loads((root/"direct.json").read_text())
+          routed=json.loads((root/"routed.json").read_text())
+          a=sorted((x["symbol"],x["as_of"],float(x["p_up"]).hex()) for x in direct["forecasts"])
+          b=sorted((x["symbol"],x["as_of"],float(x["p_up"]).hex()) for x in routed["forecasts"])
+          assert a==b and len(a)==6
+          assert routed["model_id"]==direct["model_id"]=="b2a08f6413ca3637d657a4b3"
+          assert routed["model_family"]=="reference"
+          assert routed["reference_classification"]=="current-reference characterization"
+          after={str(f.relative_to(root/"registry")):hashlib.sha256(f.read_bytes()).hexdigest() for f in (root/"registry").rglob("*") if f.is_file()}
+          assert after==json.loads((root/"hashes-before.json").read_text())
+          print("ROUTING_EXACT "+json.dumps({"rows":b,"registry_unchanged":True}))
+          PY
+          if "$DRIVER_PY" -m foresight forecast --registry "$ROOT/registry" --prices "$ROOT/prices.csv" --events "$ROOT/events.csv" --as-of 2026-12-09 --reference-python "$DRIVER_PY" --reference-source "$ORIGINAL" > "$ROOT/should-fail.json" 2>"$ROOT/should-fail.err"; then
+            echo "Same venv accepted unexpectedly"
+            exit 1
+          fi
+          grep "Original separate Python venv required" "$ROOT/should-fail.err"
+          echo "SAME_VENV_FAIL_CLOSED"
+      - name: Check actual archived real feature and cohort budget
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/real"
+          gh run download 48569682510 --name predictive-v3-retrospective --dir "$RUNNER_TEMP/real"
+          cd driver
+          "$RUNNER_TEMP/driver-venv/bin/python" - "$RUNNER_TEMP/real" <<'PY'
+          import sys,hashlib,json
+          from pathlib import Path
+          import pandas as pd
+          from foresight.engine import normalize,candidate_blocks
+          from foresight.intelligence import panel
+          from foresight.context import split_context,context_complete
+          p=next(Path(sys.argv[1]).rglob("prices.csv"))
+          sha=hashlib.sha256(p.read_bytes()).hexdigest()
+          assert sha=="37dd1e6e3281e009a879d8c86052bcca121f5a24d61d4acb4b61865b78d6c9cc"
+          prices=pd.read_csv(p)
+          prices,events=normalize(prices,None,"2026-11-30")
+          targets,_=split_context(prices)
+          data,cols=panel(prices,events,3)
+          eligible=data.loc[context_complete(data,cols)].dropna(subset=["ret60","vol20","target","label_end","future_return"])
+          parts,manifest=candidate_blocks(eligible,"2024-01-02",targets.symbol.unique())
+          print("REAL_ELIGIBLE_BUDGET "+json.dumps({"prices_sha256":sha,"eligible_rows":len(eligible),"eligible_dates":eligible.date.nunique(),"stages":manifest["stages"]}))
+          PY
