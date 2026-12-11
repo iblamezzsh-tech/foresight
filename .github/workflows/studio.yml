@@ -1,0 +1,69 @@
+name: Studio validation
+on:
+  push:
+    paths:
+      - 'studio/**'
+      - 'distribution/**'
+      - 'studio_tests/**'
+      - 'requirements*.txt'
+      - 'foresight/**'
+      - '.github/workflows/studio.yml'
+      - '.github/workflows/studio-release.yml'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt psutil==6.1.1 cryptography==44.0.3
+      - run: python -m unittest discover -s studio_tests -v
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - run: python -m pip install -r requirements.txt -r requirements-studio.txt
+      - run: python -m unittest discover -s studio_tests -v
+      - name: Read Studio version
+        id: studio_version
+        shell: pwsh
+        run: |
+          $version = (& python -c "from studio import VERSION; print(VERSION)").Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Studio version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and smoke-test self-contained runtime
+        shell: pwsh
+        run: ./distribution/build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForesightStudio-ui-qa-${{ steps.studio_version.outputs.version }}
+          path: build/ui-screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Compile candidate installer
+        shell: pwsh
+        run: |
+          $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $compiler) { $compiler = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $compiler)) { throw "Inno Setup compiler unavailable" }
+          & $compiler "/DAppVersion=${{ steps.studio_version.outputs.version }}" distribution/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
+      - name: Exercise signed installer and recovery in an isolated workspace
+        run: python -m distribution.test_install dist/ForesightStudio-${{ steps.studio_version.outputs.version }}.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ForesightStudio-windows-candidate-${{ steps.studio_version.outputs.version }}
+          path: dist/ForesightStudio-${{ steps.studio_version.outputs.version }}.exe
+          if-no-files-found: error
+          retention-days: 14

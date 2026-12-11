@@ -1,0 +1,232 @@
+"""Single workspace supervisor. UI never imports numerical libraries.
+
+Private inherited stdio protocol; no listening TCP socket or shell execution.
+One mutating worker at a time. Disconnect stops admission and drains current job.
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+from pathlib import Path
+from queue import Queue,Empty
+import subprocess
+import sys
+from threading import Thread
+import time
+
+from .contracts import command,decode,wire,MAX_MESSAGE,interpreter
+from .persistence import Jobs,WorkspaceLock,atomic_json
+from .resources import admission,measure,worker_env
+
+
+def project(state):
+    f=state.get("forecast") or {}
+    sources=state["sources"]
+    ledger=sources["ledger"].get("counts",{})
+    registry=sources["registry"]
+    return {"generated_at":state["generated_at"],"model":state["selected_model"],
+            "origin":f.get("as_of"),"target_status":f.get("target_status"),
+            "forecast_count":f.get("total"),"abstentions":f.get("abstentions"),
+            "sources":[{"name":k,"status":v["status"]} for k,v in sources.items()],
+            "modules":[{"name":k,"status":v["status"]} for k,v in state["modules"].items()],
+            "forecasts":[{k:x.get(k) for k in ("symbol","target_session","p_up","expected_return","status")}
+                         for x in f.get("rows",[])[:100]],
+            "models":[{k:x.get(k) for k in ("model_id","version","horizon","historical_evidence")}
+                      for x in registry.get("models",[])[:100]],
+            "ledger":{"settled":ledger.get("settled"),"total":ledger.get("total"),
+                      "brier":ledger.get("brier"),"matured_unsettled":ledger.get("matured_unsettled")},
+            "alerts":state["alerts"][:20],"checks":[{"id":k,"outcome":v["outcome"],"action":v["action"]}
+              for k,v in state.get("operations",{}).get("checks",{}).items()],
+            "incidents":[{"key":x["key"],"occurrences":x["occurrences"],"opened_at":x["opened_at"]}
+                         for x in state.get("operations",{}).get("incidents",[])[:30]],
+            "research_only":True}
+
+
+def snapshot_loop(root,output,stop):
+    # The existing Command Center is the authoritative read model. The
+    # desktop never calculates its own forecast probabilities.
+    report=root/"reports/latest.json"
+    ledger=root/"ledger.sqlite"
+    registry=root/"models"
+    try:
+        from foresight.command_center import snapshot
+        from foresight.command_center_ops import Store
+        store=Store(root/"monitor.sqlite",{"studio_workspace":str(root)})
+    except Exception as exc:
+        output.put({"type":"monitor_error","message":type(exc).__name__})
+        return
+    while not stop.is_set():
+        try:
+            state=snapshot(report,registry,ledger)
+            state["operations"]=store.record(state)
+            output.put({"type":"snapshot","data":project(state)})
+        except Exception as exc:
+            output.put({"type":"monitor_error","message":type(exc).__name__})
+        stop.wait(20)
+
+
+def receive(queue):
+    while True:
+        raw=sys.stdin.buffer.readline(MAX_MESSAGE+2)
+        if not raw:
+            queue.put(None)
+            return
+        if len(raw)>MAX_MESSAGE or not raw.endswith(b"\n"):
+            queue.put(None)
+            return
+        try:
+            queue.put(decode(raw),timeout=2)
+        except Exception:
+            queue.put(None)
+            return
+
+
+def publish(root,kind,directory):
+    if kind not in ("train","forecast"):
+        if kind in ("demo","market") and not (directory/"prices.csv").is_file():
+            raise ValueError("Native command did not produce a dataset")
+        return
+    from foresight.command_center import read_report
+    path=directory/("report.jsonl" if kind=="train" else "stdout.log")
+    report=read_report(path)
+    report["studio_provenance"]={"job_id":directory.name,"operation":kind,
+                                 "source":"native_engine"}
+    atomic_json(root/"reports/latest.json",report)
+
+
+def run(root):
+    from threading import Event
+    root=Path(root).resolve()
+    root.mkdir(parents=True,exist_ok=True)
+    with WorkspaceLock(root/".supervisor.lock"):
+        # Refuse startup while an orphaned native writer still holds its lease.
+        with WorkspaceLock(root/".native-writer.lock"):
+            jobs=Jobs(root)
+        (root/"models").mkdir(exist_ok=True)
+        (root/"jobs").mkdir(exist_ok=True)
+        incoming=Queue(maxsize=64)
+        outgoing=Queue(maxsize=8)
+        stop=Event()
+        # Monitor queue bounded: the UI cannot induce unbounded memory growth.
+        reader=Thread(target=receive,args=(incoming,),daemon=True)
+        reader.start()
+        monitor=Thread(target=snapshot_loop,args=(root,outgoing,stop),daemon=True)
+        monitor.start()
+        closing=False
+        active=None
+        connected=True
+        last=0
+        def emit(message):
+            nonlocal connected,closing
+            if not connected:
+                return
+            try:
+                sys.stdout.buffer.write(wire(message))
+                sys.stdout.buffer.flush()
+            except (BrokenPipeError,OSError):
+                connected=False
+                closing=True
+        emit({"type":"ready"})
+        try:
+            while True:
+                for _ in range(8):
+                    try:
+                        msg=incoming.get_nowait()
+                    except Empty:
+                        break
+                    if msg is None:
+                        closing=True
+                        break
+                    req=msg.get("id")
+                    try:
+                        action=msg.get("action")
+                        if action=="prepare_update":
+                            if closing or active or jobs.next():
+                                emit({"type":"update_busy","id":req})
+                            else:
+                                closing=True
+                                emit({"type":"update_ready","id":req})
+                                break
+                        elif action=="shutdown":
+                            if active:
+                                raise ValueError("Running job must finish before normal shutdown")
+                            closing=True
+                        elif closing:
+                            raise ValueError("Supervisor is closing")
+                        elif action=="submit":
+                            kind,args=msg.get("kind"),msg.get("args")
+                            command(root,kind,args,root/"jobs"/"validation")
+                            job=jobs.submit(req,kind,args)
+                            emit({"type":"ack","id":req,"job":job})
+                        elif action=="cancel":
+                            if not jobs.cancel(msg.get("job")):
+                                raise ValueError("Only queued jobs can be cancelled safely")
+                        else:
+                            raise ValueError("Unknown action")
+                    except (ValueError,TypeError,OSError,RuntimeError) as exc:
+                        emit({"type":"error","id":req,"message":str(exc)[:300]})
+                if active and active["proc"].poll() is not None:
+                    a=active
+                    active=None
+                    for stream in a["streams"]:
+                        stream.close()
+                    try:
+                        if a["proc"].returncode!=0:
+                            raise ValueError("Native process failed; inspect job stderr")
+                        publish(root,a["kind"],a["directory"])
+                        jobs.finish(a["id"],"completed",str(a["directory"].relative_to(root)))
+                    except Exception as exc:
+                        jobs.finish(a["id"],"failed",str(exc)[:300])
+                if closing and not active:
+                    break
+                if not closing and not active:
+                    row=jobs.next()
+                    if row and not admission(row["kind"],measure(root)):
+                        directory=root/"jobs"/row["id"]
+                        jobs.start(row["id"])
+                        streams=[]
+                        try:
+                            directory.mkdir(exist_ok=False)
+                            cmd=command(root,row["kind"],json.loads(row["args"]),directory)
+                            streams=[(directory/"stdout.log").open("xb"),(directory/"stderr.log").open("xb")]
+                            # Run the native CLI under its independent writer lease.
+                            cmd=[interpreter(),"-u","-m","studio.native_worker","--workspace",str(root),"--job",row["id"],"--",*cmd[4:]]
+                            proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=streams[0],stderr=streams[1],
+                                  cwd=root,env=worker_env(root),shell=False,
+                                  creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)
+                            active={"proc":proc,"id":row["id"],"kind":row["kind"],"directory":directory,"streams":streams}
+                        except Exception as exc:
+                            for stream in streams:
+                                stream.close()
+                            jobs.finish(row["id"],"failed",type(exc).__name__)
+                while True:
+                    try:
+                        emit(outgoing.get_nowait())
+                    except Empty:
+                        break
+                if time.monotonic()-last>=1:
+                    metrics=measure(root)
+                    pending=jobs.next()
+                    emit({"type":"status","jobs":jobs.rows(),"active":active["id"] if active else None,
+                          "resources":metrics,"waiting":admission(pending["kind"],metrics) if pending else None})
+                    last=time.monotonic()
+                time.sleep(.10)
+        finally:
+            stop.set()
+            # Unexpected supervisor errors do not mark running writes as done.
+            # If possible drain the child before releasing the workspace lock.
+            if active:
+                active["proc"].wait()
+                for stream in active["streams"]:
+                    stream.close()
+            monitor.join(timeout=3)
+
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--workspace",required=True)
+    run(p.parse_args().workspace)
+
+
+if __name__=="__main__":
+    main()
