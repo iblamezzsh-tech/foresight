@@ -57,3 +57,20 @@ Windows VM, GUI responsiveness benchmark on 8 GiB hardware, hard process
 containment, abrupt power loss recovery, workspace backup/restore, native
 autonomous job contracts, signed end-to-end update/rollback and endurance
 tests. No test should be represented as evidence of future predictive skill.
+
+
+## Release operator workflow
+
+After the Windows candidate passes clean install and acceptance tests, choose
+a strictly increasing sequence and a new semantic version. The offline
+distribution/sign_release.py utility produces the signed metadata. The operator
+must protect the signing key independently and provision the raw 32-byte
+public key at updates/release-trust.pub, sibling to the workspace. Upload the
+installer, studio-release.json and studio-release.sig as assets of the stable
+GitHub release. Never publish the private key or embed a private-repository
+token. The updater uses the current user's FORESIGHT_RELEASE_TOKEN only if
+provided, and does not transmit it to redirected CDN hosts or native workers.
+The current candidate stages verified installers but does not execute them.
+The sequence floor lives in the local staging pointer and does not protect
+against a malicious local user deleting trusted state. Full TUF role separation
+and threshold signing remain future work.

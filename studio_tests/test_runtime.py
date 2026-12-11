@@ -33,7 +33,7 @@ class RuntimeTests(unittest.TestCase):
         (self.root/"prices.csv").write_text("date,symbol,close,volume\n")
         cmd=command(self.root,"train",{"prices":"prices.csv"},self.root)
         self.assertIn("run",cmd)
-        self.assertIn(str(self.root/"models"),cmd)
+        self.assertEqual(Path(cmd[cmd.index("--registry")+1]).resolve(),(self.root/"models").resolve())
         self.assertIn("3",cmd)
     def test_idempotency_and_recovery(self):
         jobs=Jobs(self.root)

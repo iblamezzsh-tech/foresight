@@ -112,6 +112,9 @@ def stage(root):
                 raise ValueError("Release sequence below previously accepted floor")
             if m["sequence"]==prior["sequence"] and pointer.exists():
                 verified=staged(root)
+                dest=root/("release-"+str(m["sequence"]))
+                if (dest/"studio-release.json").read_bytes()!=raw:
+                    raise ValueError("Same sequence published with different signed metadata")
                 return {"status":"staged","version":verified["version"],"message":"Verified update already staged"}
             if m["filename"] not in assets:
                 raise ValueError("Signed installer absent")

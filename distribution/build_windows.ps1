@@ -10,14 +10,14 @@ New-Item -ItemType Directory -Force $target | Out-Null
 # into its private site-packages. No dependency downloads on the user's PC.
 Copy-Item (Join-Path $base "*") $target -Recurse -Force
 $site = Join-Path $target "Lib\site-packages"
-& python -m pip install --upgrade --target $site -r requirements.txt -r requirements-studio.txt
-if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
+# Use the exact CI-tested installation, rather than resolving dependencies twice.
+if (-not (Test-Path (Join-Path $site "PySide6"))) { throw "Build environment has not been provisioned" }
 Copy-Item foresight (Join-Path $site "foresight") -Recurse
 Copy-Item studio (Join-Path $site "studio") -Recurse
 $runtime = Join-Path $target "python.exe"
-& $runtime -c "import foresight, studio, numpy, pandas, sklearn, PySide6; from pathlib import Path; from foresight.identity import implementation; print(implementation()); assert Path(foresight.__file__).resolve().is_relative_to(Path(r'$target').resolve())"
+& $runtime -I -c "import foresight, studio, numpy, pandas, sklearn, PySide6; from pathlib import Path; from foresight.identity import implementation; print(implementation()); assert Path(foresight.__file__).resolve().is_relative_to(Path(r'$target').resolve())"
 if ($LASTEXITCODE -ne 0) { throw "Relocated runtime smoke failed" }
-& $runtime -m pip freeze --path $site | Set-Content (Join-Path $target "dependency-inventory.txt")
+& $runtime -I -m pip freeze --path $site | Set-Content (Join-Path $target "dependency-inventory.txt")
 $env:QT_QPA_PLATFORM = "offscreen"
 $smoke = Join-Path $env:RUNNER_TEMP ("foresight-smoke-" + [guid]::NewGuid())
 Push-Location $env:RUNNER_TEMP

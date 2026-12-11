@@ -25,6 +25,7 @@ def admission(kind,metrics):
 
 def worker_env(root):
     env=os.environ.copy()
+    env.pop("FORESIGHT_RELEASE_TOKEN",None)
     count=str(max(1,min(2,(os.cpu_count() or 2)//2)))
     for k in ("OMP_NUM_THREADS","OPENBLAS_NUM_THREADS","MKL_NUM_THREADS",
               "NUMEXPR_NUM_THREADS","VECLIB_MAXIMUM_THREADS"):

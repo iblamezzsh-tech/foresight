@@ -45,6 +45,7 @@ class Controller(QObject):
         env=QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONPATH",str(Path(__file__).resolve().parent.parent))
         env.insert("PYTHONUTF8","1")
+        env.remove("FORESIGHT_RELEASE_TOKEN")
         self.process.setProcessEnvironment(env)
         self.process.readyReadStandardOutput.connect(self.read)
         self.process.readyReadStandardError.connect(self.drain)
