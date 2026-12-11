@@ -3,7 +3,8 @@
 #define AppVersion "0.1.0"
 #endif
 [Setup]
-AppId=ForesightStudio
+AppId=ForesightStudio-{#AppVersion}
+UsePreviousAppDir=no
 AppName={#AppName}
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Foresight Studio\versions\{#AppVersion}

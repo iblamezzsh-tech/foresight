@@ -66,6 +66,22 @@ class RuntimeTests(unittest.TestCase):
         out,err=proc.communicate(wire({"action":"shutdown","id":"exit"}),timeout=30)
         self.assertEqual(proc.returncode,0,err.decode(errors="replace"))
         self.assertTrue(any(decode(l)["type"]=="ready" for l in out.splitlines()))
+    def test_native_worker_real_demo_and_intent(self):
+        jobs=Jobs(self.root)
+        job=jobs.submit("demo-request","demo",{})
+        jobs.start(job)
+        directory=self.root/"jobs"/job
+        directory.mkdir(parents=True)
+        env=os.environ.copy()
+        env["PYTHONPATH"]=str(Path(__file__).resolve().parents[1])
+        cmd=[sys.executable,"-m","studio.native_worker","--workspace",str(self.root),"--job",job,
+             "--","demo","--out",str(directory/"prices.csv")]
+        p=subprocess.run(cmd,cwd=self.root,env=env,capture_output=True,timeout=60)
+        self.assertEqual(p.returncode,0,p.stderr.decode(errors="replace"))
+        self.assertTrue((directory/"prices.csv").is_file())
+        jobs.finish(job,"completed","native demo")
+        p=subprocess.run(cmd,cwd=self.root,env=env,capture_output=True,timeout=30)
+        self.assertNotEqual(p.returncode,0)
     def test_signed_installer_and_rollback(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat

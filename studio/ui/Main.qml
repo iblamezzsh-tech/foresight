@@ -50,7 +50,7 @@ ApplicationWindow {
             color: "#101A28"
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 17; spacing: 10
-                Label { text: "FORESIGHT"; font.pixelSize: 23; font.weight: Font.Bold; color: "#70E0CA"; letterSpacing: 2 }
+                Label { text: "FORESIGHT"; font.pixelSize: 23; font.weight: Font.Bold; color: "#70E0CA"; font.letterSpacing: 2 }
                 Muted { text: "RESEARCH & OPERATIONS" }
                 Rectangle { Layout.fillWidth: true; height: 1; color: "#29384B" }
                 Repeater {

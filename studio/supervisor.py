@@ -14,7 +14,7 @@ import sys
 from threading import Thread
 import time
 
-from .contracts import command,decode,wire,MAX_MESSAGE
+from .contracts import command,decode,wire,MAX_MESSAGE,interpreter
 from .persistence import Jobs,WorkspaceLock,atomic_json
 from .resources import admission,measure,worker_env
 
@@ -45,12 +45,12 @@ def project(state):
 def snapshot_loop(root,output,stop):
     # The existing Command Center is the authoritative read model. The
     # desktop never calculates its own forecast probabilities.
-    from foresight.command_center import snapshot
-    from foresight.command_center_ops import Store
     report=root/"reports/latest.json"
     ledger=root/"ledger.sqlite"
     registry=root/"models"
     try:
+        from foresight.command_center import snapshot
+        from foresight.command_center_ops import Store
         store=Store(root/"monitor.sqlite",{"studio_workspace":str(root)})
     except Exception as exc:
         output.put({"type":"monitor_error","message":type(exc).__name__})
@@ -99,7 +99,9 @@ def run(root):
     root=Path(root).resolve()
     root.mkdir(parents=True,exist_ok=True)
     with WorkspaceLock(root/".supervisor.lock"):
-        jobs=Jobs(root)
+        # Refuse startup while an orphaned native writer still holds its lease.
+        with WorkspaceLock(root/".native-writer.lock"):
+            jobs=Jobs(root)
         (root/"models").mkdir(exist_ok=True)
         (root/"jobs").mkdir(exist_ok=True)
         incoming=Queue(maxsize=64)
@@ -180,6 +182,8 @@ def run(root):
                             directory.mkdir(exist_ok=False)
                             cmd=command(root,row["kind"],json.loads(row["args"]),directory)
                             streams=[(directory/"stdout.log").open("xb"),(directory/"stderr.log").open("xb")]
+                            # Run the native CLI under its independent writer lease.
+                            cmd=[interpreter(),"-u","-m","studio.native_worker","--workspace",str(root),"--job",row["id"],"--",*cmd[4:]]
                             proc=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=streams[0],stderr=streams[1],
                                   cwd=root,env=worker_env(root),shell=False,
                                   creationflags=subprocess.CREATE_NO_WINDOW if os.name=="nt" else 0)

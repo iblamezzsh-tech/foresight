@@ -113,6 +113,8 @@ class Controller(QObject):
         self.send("cancel",job=job)
     @Slot()
     def shutdown(self):
+        if self._closing:
+            return
         if self._status.get("active"):
             self.notify("A native job is running. Finish it before closing Studio.")
             return

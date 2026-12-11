@@ -12,7 +12,7 @@ Windows service or named pipe; it does not run after machine shutdown.
 - Qt Quick presentation: overview, inference, training, data, model registry,
   queue and incidents. No model fit, network download or database query on GUI.
 - Supervisor: single workspace OS lock, bounded protocol frames, 20 queued
-  jobs, one native writer at a time, conservative resource admission. SQLite
+  jobs, one native writer at a time, independent child-held writer lease, conservative resource admission. A restarted supervisor refuses to overlap an orphaned native writer. SQLite
   persists job intent and state. Queued cancellation only. A disconnected UI
   stops admissions and drains the active native operation. Unexpected crash
   marks previous running work interrupted; no unsafe automatic scientific replay.
