@@ -315,14 +315,14 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             report["evidence"]["reason"]="reused_holdout"
             bundle["historical_evidence"]=False
     cut=observation_cutoff(data.date.max().date().isoformat(),observed_before)
-    live_pred={}
+    live_pred={};live_failures={}
     if "research_shadow" in bundle:
         keys=data.loc[data.date==data.date.max(),["symbol","date"]]
-        live_pred=research.predict(shadow,prices,keys,raw,cut)
+        live_pred=research.predict(shadow,prices,keys,raw,cut,failures=live_failures)
     report.update(forecast_panel(bundle,data,live_pred))
     report["observation_cutoff"]=cut.isoformat()
     report["receipt_evidence"]={"features":"observed_auxiliary_only" if pit_contract else "historical_vendor_bars","target":"legacy_adjusted_close","online_replay":"historical_label_maturity_not_receipt_certified"}
-    if "research_shadow" in bundle:research.attach(report,shadow,live_pred)
+    if "research_shadow" in bundle:research.attach(report,shadow,live_pred,live_failures)
     from .reasoning import attach as attach_reasoning
     from .lifecycle import annotate
     return annotate(attach_reasoning(report))
@@ -429,12 +429,12 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
         from .clock import observation_cutoff
         cut=observation_cutoff(data.date.max().date().isoformat(),observed_before)
         from . import research_hub as research
-        pred={};raw=hashes=shadow=None
+        pred={};failures={};raw=hashes=shadow=None
         if "research_shadow" in bundle:
             raw,hashes=research.inputs(research_dir)
             shadow=bundle["research_shadow"]
             keys=data.loc[data.date==data.date.max(),["symbol","date"]]
-            pred=research.predict(shadow,prices,keys,raw,cut)
+            pred=research.predict(shadow,prices,keys,raw,cut,failures=failures)
         report={"version":bundle["version"],"model_id":bundle["model_id"],
                 "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data,pred)}
         if "cognitive_core" in bundle:report["cognitive_core"]=bundle["cognitive_core"]
@@ -444,7 +444,7 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
         report["research"]=research.catalog("no_registered_shadow_models")
         if "research_shadow" in bundle:
             report["research"]={"schema":research.SCHEMA,"mode":"shadow_only","experts":shadow["status"],"input_hashes":hashes}
-            research.attach(report,shadow,pred)
+            research.attach(report,shadow,pred,failures)
         from .reasoning import attach as attach_reasoning
         from .lifecycle import annotate
         return annotate(attach_reasoning(report))

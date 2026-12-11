@@ -6,6 +6,7 @@ assign validated contributions; raw shadow weights are not effective weights.
 from pathlib import Path
 import hashlib
 import json
+import logging
 import sqlite3
 import numpy as np
 import pandas as pd
@@ -244,41 +245,53 @@ def observed_archives(raw,cutoff):
         out[name]=f
     return out
 
-def predict(state,prices,keys,raw,observed_before=None):
+def predict(state,prices,keys,raw,observed_before=None,*,failures=None):
+    """Isolate recoverable optional prediction failures; shared inputs fail closed."""
     if state["schema"] not in (1,2,3,SCHEMA):raise ValueError("Unsupported research schema")
     if not state["models"]:return {}
+    if keys.duplicated(["symbol","date"]).any():raise ValueError("Duplicate research prediction keys")
     if observed_before is not None:
         raw=observed_archives(raw,observed_before)
+    # Shared inputs and core key matching are intentionally outside the boundary.
     frames,_,_=panels(prices,raw,only_world=state.get("only_world",False),include_world="neural_world" in state["models"])
     out={}
     for name,model in state["models"].items():
-        if name==information.NAME:
-            records=raw.get(name,[])
-            if observed_before is not None:
-                records=[r for r in records if r["observed"]<=observed_before]
-            f=information.panel(records,keys,state.get("information_delay",0),observed_before)
-            if not f.empty:
-                p=information.predict(model,f)
-                if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid information probability")
-                out[name]=f[["symbol","date"]].assign(p=p)
-            continue
-        if name=="headline":
-            out[name]=headline_predictions(model,raw,keys,observed_before);continue
-        if name not in frames:continue
-        f=match(frames[name],keys)
-        if f.empty:continue
-        if name=="neural_world":
-            pred=neural_world.predict(model,f)
-            if not pred.empty:out[name]=pred
-            continue
-        if name=="factor":p=factor.predictions(model,f)["factor"]
-        elif name=="event":p=event.predict(model,f)["joint"]
-        elif name=="earnings":p=model["joint"].predict_proba(f[earnings.BASE+earnings.EARN])[:,1]
-        elif name=="filing":p=model.predict_proba(f[earnings.BASE+filing.EXTRA])[:,1]
-        elif name=="deep":p=predict_deep(model,f)
-        else:p=transfer.predict(model,f)["ensemble_shrink"]
-        if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid research probability")
-        out[name]=f[["symbol","date"]].assign(p=p)
+        if name not in NAMES:raise ValueError("Unknown research expert")
+        if name not in (information.NAME,"headline"):
+            if name not in frames:continue
+            f=match(frames[name],keys)
+            if f.empty:continue
+        try:
+            if name==information.NAME:
+                records=raw.get(name,[])
+                if observed_before is not None:
+                    records=[r for r in records if r["observed"]<=observed_before]
+                f=information.panel(records,keys,state.get("information_delay",0),observed_before)
+                if f.empty:continue
+                result=f[["symbol","date"]].assign(p=information.predict(model,f))
+            elif name=="headline":
+                result=headline_predictions(model,raw,keys,observed_before)
+            elif name=="neural_world":
+                result=neural_world.predict(model,f)
+            else:
+                if name=="factor":p=factor.predictions(model,f)["factor"]
+                elif name=="event":p=event.predict(model,f)["joint"]
+                elif name=="earnings":p=model["joint"].predict_proba(f[earnings.BASE+earnings.EARN])[:,1]
+                elif name=="filing":p=model.predict_proba(f[earnings.BASE+filing.EXTRA])[:,1]
+                elif name=="deep":p=predict_deep(model,f)
+                else:p=transfer.predict(model,f)["ensemble_shrink"]
+                result=f[["symbol","date"]].assign(p=p)
+            if not result.empty:
+                p=result.p.to_numpy()
+                if not np.isfinite(p).all() or ((p<0)|(p>1)).any():raise ValueError("Invalid research probability")
+                if result.duplicated(["symbol","date"]).any():raise ValueError("Duplicate research expert output keys")
+            if not result.empty or name=="headline":out[name]=result
+        except (RuntimeError,OSError,ValueError,FloatingPointError) as exc:
+            # Never log raw provider/model exception text; preserve unknown faults.
+            kind=type(exc).__name__
+            detail={"status":"unavailable","reason":"optional_expert_failure","error_type":kind}
+            if failures is not None:failures[name]=detail
+            logging.getLogger(__name__).warning("Optional research expert %s unavailable (%s)",name,kind)
     return out
 
 def evaluate_matched(state,pred,test,primary):
@@ -310,7 +323,7 @@ def evaluate_matched(state,pred,test,primary):
         "any_expert_rows":len(union&set(zip(reference.symbol,reference.date))),"reference_rows":len(reference)}
     return result
 
-def attach(report,state,pred):
+def attach(report,state,pred,failures=None):
     lookup={name:{(s,d.date().isoformat()):float(p) for s,d,p in zip(f.symbol,f.date,f.p)}
             for name,f in pred.items()}
     world=pred.get("neural_world")
@@ -322,4 +335,10 @@ def attach(report,state,pred):
             "status":"shadow_prediction" if key in lookup.get(name,{}) else "unavailable",
             "reason":None if key in lookup.get(name,{}) else (state["status"].get(name,{}).get("reason") or "no_eligible_current_observation")}
             for name in tuple(dict.fromkeys((*NAMES,*state["status"])))}
+        for name,detail in (failures or {}).items():
+            entry=row["research_experts"][name]
+            if entry["status"]=="unavailable":
+                entry["reason"]=detail["reason"]
+                entry["error_type"]=detail["error_type"]
+    if failures:report["research_expert_failures"]={name:dict(detail) for name,detail in failures.items()}
     return report
