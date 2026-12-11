@@ -30,5 +30,7 @@ def worker_env(root):
               "NUMEXPR_NUM_THREADS","VECLIB_MAXIMUM_THREADS"):
         env[k]=count
     env["FORESIGHT_EXPERIMENT_DB"]=str(root/"experiment-history.sqlite")
+    from pathlib import Path
+    env["PYTHONPATH"]=str(Path(__file__).resolve().parent.parent)
     env["PYTHONUTF8"]="1"
     return env

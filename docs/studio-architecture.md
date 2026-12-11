@@ -1,0 +1,61 @@
+# Foresight Studio / foundation release candidate
+
+Studio is a separate package; it does not change prediction, registry or
+ledger algorithms. It imports the existing Command Center read model in a
+supervisor process, never in Qt's GUI thread. Local inherited stdio is the
+versioned IPC transport, replacing a public localhost server. This first
+implementation uses a private child process instead of a separately installed
+Windows service or named pipe; it does not run after machine shutdown.
+
+## Ownership and invariants
+
+- Qt Quick presentation: overview, inference, training, data, model registry,
+  queue and incidents. No model fit, network download or database query on GUI.
+- Supervisor: single workspace OS lock, bounded protocol frames, 20 queued
+  jobs, one native writer at a time, conservative resource admission. SQLite
+  persists job intent and state. Queued cancellation only. A disconnected UI
+  stops admissions and drains the active native operation. Unexpected crash
+  marks previous running work interrupted; no unsafe automatic scientific replay.
+- Native CLI adapter: typed allowlist, subprocess without shell, workspace
+  relative trusted inputs, original three-session train/forecast; model outputs
+  remain original probabilities. Inference intentionally does not write the
+  prospective ledger. Market and demo data go to unique job directories.
+  Autonomous config is deliberately disabled pending native clock/receipt
+  integration. No promotion, execution or arbitrary command runner.
+- Workspace: separate from installed runtime; registry, native reports, ledger,
+  experiment history, job DB and monitoring DB have distinct owners. Report
+  publication uses atomic replace. Native stdout and stderr stay in job dirs.
+- Existing monitoring: persistent incident history via Command Center Store,
+  separate from job DB. UI shows a bounded projection, not full heavy reports.
+- Resource policy: one worker, conservative available-RAM/disk admission and
+  BLAS thread limits. No hard process memory limit, Windows Job Object,
+  priority/preemption or measured performance certification yet.
+- Install: versioned per-user install directory, Python and dependencies in
+  candidate package, workspace retained. Windows CI relocates the runtime,
+  smoke-tests Qt and compiles an installer artifact. No publishing or signing
+  secrets assumed. Dependency inventory is not a fully locked reproducible build.
+- Update trust: offline Ed25519 signed-manifest verification, expiry, sequence
+  and installer SHA-256 validation. Automatic discovery/download/activation
+  is disabled until a separately provisioned trust root, persistent rollback
+  floor, signed release channel, recovery launcher and fault tests exist.
+  An unsigned CI artifact is a candidate, not an automatically trusted release.
+- Existing model bundles require their original dependency versions. No
+  automatic conversion of joblib or bypass of the registry's runtime checks.
+
+## Start from source
+
+    python -m pip install -r requirements.txt -r requirements-studio.txt
+    python -m studio
+
+Use a trusted workspace-relative CSV or collect market data with the native
+adapter. Completed data job paths appear in Operations. The default workspace
+on Windows is %LOCALAPPDATA%/Foresight Studio/workspace.
+
+## Acceptance gates
+
+Linux and Windows contract tests; real Windows relocated runtime smoke and
+installer compile. Still required before stable publication: install on clean
+Windows VM, GUI responsiveness benchmark on 8 GiB hardware, hard process
+containment, abrupt power loss recovery, workspace backup/restore, native
+autonomous job contracts, signed end-to-end update/rollback and endurance
+tests. No test should be represented as evidence of future predictive skill.
