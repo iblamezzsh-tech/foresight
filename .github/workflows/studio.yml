@@ -8,6 +8,7 @@ on:
       - 'requirements*.txt'
       - 'foresight/**'
       - '.github/workflows/studio.yml'
+      - '.github/workflows/studio-release.yml'
   pull_request:
   workflow_dispatch:
 permissions:
@@ -39,7 +40,9 @@ jobs:
         shell: pwsh
         run: |
           $version = (& python -c "from studio import VERSION; print(VERSION)").Trim()
-          if ($version -notmatch '^\d+\.\d+\.\d+
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Studio version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and smoke-test self-contained runtime
         shell: pwsh
         run: ./distribution/build_windows.ps1
       - uses: actions/upload-artifact@v4
@@ -62,32 +65,5 @@ jobs:
         with:
           name: ForesightStudio-windows-candidate-${{ steps.studio_version.outputs.version }}
           path: dist/ForesightStudio-${{ steps.studio_version.outputs.version }}.exe
-          if-no-files-found: error
-          retention-days: 14
-) { throw "Invalid Studio version" }
-          "version=$version" >> $env:GITHUB_OUTPUT
-      - name: Build and smoke-test self-contained runtime
-        shell: pwsh
-        run: ./distribution/build_windows.ps1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ForesightStudio-ui-qa-0.3.0
-          path: build/ui-screenshots/*.png
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Compile candidate installer
-        shell: pwsh
-        run: |
-          $compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
-          if (-not $compiler) { $compiler = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          if (-not (Test-Path $compiler)) { throw "Inno Setup compiler unavailable" }
-          & $compiler distribution/installer.iss
-          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed" }
-      - name: Exercise signed installer and recovery in an isolated workspace
-        run: python -m distribution.test_install dist/ForesightStudio-0.3.0.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ForesightStudio-windows-candidate-0.3.0
-          path: dist/ForesightStudio-0.3.0.exe
           if-no-files-found: error
           retention-days: 14

@@ -11,6 +11,7 @@ import re
 from PySide6.QtCore import QObject, Property, Signal, Slot, QProcess, QProcessEnvironment, QUrl, QTimer, qInstallMessageHandler
 from PySide6.QtGui import QGuiApplication, QDesktopServices
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
 
 from . import VERSION
 from .contracts import wire,decode,MAX_MESSAGE,interpreter
@@ -362,9 +363,16 @@ def main():
                     return
                 if args.smoke_screenshots:
                     args.smoke_screenshots.mkdir(parents=True,exist_ok=True)
-                    image=window.grabWindow()
-                    if not image.isNull():
-                        image.save(str(args.smoke_screenshots/((("compact-" if compact else "wide-")+pages[page_index])+".png")))
+                    # Some Qt builds expose a generic QWindow wrapper; visual
+                    # capture is diagnostic, not a substitute for navigation tests.
+                    try:
+                        from shiboken6 import getCppPointer,wrapInstance
+                        quick=window if isinstance(window,QQuickWindow) else wrapInstance(getCppPointer(window)[0],QQuickWindow)
+                        image=quick.grabWindow()
+                        if not image.isNull():
+                            image.save(str(args.smoke_screenshots/((("compact-" if compact else "wide-")+pages[page_index])+".png")))
+                    except (AttributeError,RuntimeError,TypeError) as exc:
+                        print("Screenshot unavailable:",type(exc).__name__,file=sys.stderr)
                 QTimer.singleShot(20,lambda:visit(index+1))
             QTimer.singleShot(120,assert_page)
         def check():
@@ -376,7 +384,15 @@ def main():
         controller.closed.connect(app.quit)
         timeout.timeout.connect(lambda:app.exit(2))
         timeout.start(45000)
-    return app.exec()
+    result=app.exec()
+    if controller.process.state()!=QProcess.ProcessState.NotRunning:
+        controller.process.closeWriteChannel()
+        controller.process.waitForFinished(5000)
+    if controller.update_proc.state()!=QProcess.ProcessState.NotRunning:
+        controller.update_proc.kill()
+        controller.update_proc.waitForFinished(3000)
+    del engine
+    return result
 
 
 if __name__=="__main__":
