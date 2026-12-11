@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 
 
-def verify_release(manifest_bytes,signature,public_key,installer,highest_sequence,now=None):
+def verify_manifest(manifest_bytes,signature,public_key,highest_sequence,now=None):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     if len(manifest_bytes)>32768 or len(signature)!=64 or len(public_key)!=32:
         raise ValueError("Invalid release metadata")
@@ -35,11 +35,20 @@ def verify_release(manifest_bytes,signature,public_key,installer,highest_sequenc
     t=datetime.fromisoformat(m["expires"])
     if t.tzinfo is None or t<=(now or datetime.now(timezone.utc)):
         raise ValueError("Release metadata expired")
-    path=Path(installer)
-    if m["filename"]!=path.name or not re.fullmatch(r"ForesightStudio-[0-9]+\.[0-9]+\.[0-9]+\.exe",path.name):
+    if m["filename"]!="ForesightStudio-"+m["version"]+".exe":
         raise ValueError("Unexpected installer filename")
-    if type(m["size"]) is not int or not 0<m["size"]<=2*1024**3 or path.stat().st_size!=m["size"]:
-        raise ValueError("Installer size mismatch")
+    if type(m["size"]) is not int or not 0<m["size"]<=2*1024**3:
+        raise ValueError("Installer size invalid")
+    if not isinstance(m["sha256"],str) or not re.fullmatch(r"[a-f0-9]{64}",m["sha256"]):
+        raise ValueError("Invalid installer digest")
+    return m
+
+
+def verify_release(manifest_bytes,signature,public_key,installer,highest_sequence,now=None):
+    m=verify_manifest(manifest_bytes,signature,public_key,highest_sequence,now)
+    path=Path(installer)
+    if m["filename"]!=path.name or path.stat().st_size!=m["size"]:
+        raise ValueError("Installer name or size mismatch")
     with path.open("rb") as f:
         digest=hashlib.file_digest(f,"sha256").hexdigest()
     if digest!=m["sha256"]:

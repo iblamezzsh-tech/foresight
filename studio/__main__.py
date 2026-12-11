@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import uuid
 
-from PySide6.QtCore import QObject, Property, Signal, Slot, QProcess, QProcessEnvironment, QUrl
+from PySide6.QtCore import QObject, Property, Signal, Slot, QProcess, QProcessEnvironment, QUrl, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 
@@ -28,6 +28,17 @@ class Controller(QObject):
         self._connected=False
         self._closing=False
         self._buf=b""
+        self._update={"status":"unconfigured","message":"Checking release channel configuration"}
+        self._update_dir=self.workspace.parent/"updates"
+        self.update_proc=QProcess(self)
+        self.update_proc.setProgram(interpreter())
+        self.update_proc.finished.connect(self.update_finished)
+        self.update_proc.errorOccurred.connect(lambda *args:self.update_error())
+        self.update_timer=QTimer(self)
+        self.update_timer.setInterval(60*60*1000)
+        self.update_timer.timeout.connect(self.check_update)
+        self.update_timer.start()
+        QTimer.singleShot(2500,self.check_update)
         self.process=QProcess(self)
         self.process.setProgram(interpreter())
         self.process.setArguments(["-u","-m","studio.supervisor","--workspace",str(self.workspace)])
@@ -41,6 +52,30 @@ class Controller(QObject):
         self.process.errorOccurred.connect(self.error)
         self.process.start()
 
+    @Property("QVariantMap",notify=changed)
+    def update(self): return self._update
+    def update_error(self):
+        self._update={"status":"error","message":"Update worker unavailable"}
+        self.changed.emit()
+    @Slot()
+    def check_update(self):
+        if self._closing or self.update_proc.state()!=QProcess.ProcessState.NotRunning:
+            return
+        self._update={"status":"checking","message":"Checking trusted release channel…"}
+        self.changed.emit()
+        env=QProcessEnvironment.systemEnvironment()
+        env.insert("PYTHONPATH",str(Path(__file__).resolve().parent.parent))
+        self.update_proc.setProcessEnvironment(env)
+        self.update_proc.setArguments(["-m","studio.updater","--directory",str(self._update_dir)])
+        self.update_proc.start()
+    def update_finished(self,*args):
+        raw=bytes(self.update_proc.readAllStandardOutput())
+        self.update_proc.readAllStandardError()
+        try:
+            self._update=json.loads(raw)
+        except (ValueError,TypeError):
+            self._update={"status":"error","message":"Update response unavailable"}
+        self.changed.emit()
     @Property("QVariantMap",notify=changed)
     def snapshot(self): return self._state
     @Property("QVariantMap",notify=changed)
@@ -122,6 +157,7 @@ class Controller(QObject):
             self.closed.emit()
             return
         self._closing=True
+        self.update_timer.stop()
         # EOF is a durable request to stop admitting jobs, even if a job starts
         # between the last status and shutdown. Supervisor drains active work.
         self.process.closeWriteChannel()

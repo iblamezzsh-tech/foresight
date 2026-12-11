@@ -35,9 +35,7 @@ Windows service or named pipe; it does not run after machine shutdown.
   smoke-tests Qt and compiles an installer artifact. No publishing or signing
   secrets assumed. Dependency inventory is not a fully locked reproducible build.
 - Update trust: offline Ed25519 signed-manifest verification, expiry, sequence
-  and installer SHA-256 validation. Automatic discovery/download/activation
-  is disabled until a separately provisioned trust root, persistent rollback
-  floor, signed release channel, recovery launcher and fault tests exist.
+  and installer SHA-256 validation. Opt-in hourly release discovery and signed staging are implemented; no requests until a separately provisioned public key exists. The private GitHub transport token is environment-only. Automatic activation is disabled pending recovery launcher and end-to-end fault tests.
   An unsigned CI artifact is a candidate, not an automatically trusted release.
 - Existing model bundles require their original dependency versions. No
   automatic conversion of joblib or bypass of the registry's runtime checks.

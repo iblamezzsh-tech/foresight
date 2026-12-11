@@ -195,7 +195,10 @@ ApplicationWindow {
                 ColumnLayout {
                     H { text: "Release management" }
                     Muted { text: "Installed Studio version: "+studio.version }
-                    Muted { text: "Automatic installation is disabled until a trusted signed release channel is provisioned. Never install unsigned updates." }
+                    Muted { text: studio.update.message || "No update information" }
+                    Button { text: "Check for updates"; enabled: studio.update.status !== "checking"; onClicked: studio.check_update() }
+                    Muted { text: "Studio automatically checks the configured signed channel once per hour and stages verified installers. Automatic activation is not enabled in this candidate." }
+                    Muted { text: "Trust root: updates/release-trust.pub next to the workspace. Never install unsigned updates." }
                     H { text: "Local workspace" }
                     Muted { text: studio.workspacePath }
                     Muted { text: "Workspace survives application upgrades. Keep a verified backup before changing runtimes." }
