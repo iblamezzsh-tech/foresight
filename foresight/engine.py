@@ -81,6 +81,100 @@ def split(data,horizon,holdout_start=None):
             raise ValueError(f"Insufficient {name} observations/classes")
     return train,cal,test,cal_start,test_start
 
+# Fixed planning floors and surplus allocation; no outcomes select dates.
+# On the verified 2016-2026 archive these reproduce the reviewed A-F budget
+# after 60 warm-up sessions and the final 3-session label tail.
+CANDIDATE_FAMILY="2.0-cognitive"
+CANDIDATE_STAGES=("A1","A2","A3","B","C","D1","D2","E1","E2")
+CANDIDATE_MIN=(300,60,60,163,90,120,120,120,120)
+CANDIDATE_SURPLUS=(515,65,62,86,35,1,4,1,3)
+CANDIDATE_MIN_EVALUATION=252
+
+def candidate_blocks(eligible,holdout_start,universe):
+    """Allocate by distinct exchange sessions and enforce strict maturity."""
+    from .sessions import sessions
+    if holdout_start is None:
+        raise ValueError("2.0-cognitive requires an explicit historical evaluation start")
+    if eligible.empty or eligible.duplicated(["symbol","date"]).any():
+        raise ValueError("Candidate requires unique nonempty origin keys")
+    dates=pd.DatetimeIndex(dates_of(eligible))
+    expected=sessions(dates[0],dates[-1]+pd.Timedelta(days=15))
+    if not dates.equals(expected[:len(dates)]):
+        raise ValueError("Candidate requires contiguous eligible exchange sessions")
+    counts=eligible.groupby("date").symbol.nunique()
+    if set(eligible.symbol)!=set(universe) or not counts.eq(len(set(universe))).all():
+        raise ValueError("Candidate requires a complete target cohort on every origin")
+    ends=dict(zip(expected[:-3],expected[3:]))
+    if not eligible.label_end.eq(eligible.date.map(ends)).all():
+        raise ValueError("Candidate requires exact three-session label maturity")
+    cutoff=pd.Timestamp(holdout_start).normalize()
+    if cutoff not in dates:
+        raise ValueError("Candidate evaluation start must be a labeled exchange session")
+    dev=dates[dates<cutoff];evaluation=dates[dates>=cutoff]
+    minimum=sum(CANDIDATE_MIN)+3*len(CANDIDATE_STAGES)
+    if len(dev)<minimum or len(evaluation)<CANDIDATE_MIN_EVALUATION:
+        raise ValueError(f"Insufficient candidate block budget: need {minimum} development origins and {CANDIDATE_MIN_EVALUATION} evaluation origins")
+    extra=len(dev)-minimum
+    total=sum(CANDIDATE_SURPLUS)
+    allocated=[extra*w//total for w in CANDIDATE_SURPLUS]
+    remaining=extra-sum(allocated)
+    order=sorted(range(len(allocated)),key=lambda i:(-(extra*CANDIDATE_SURPLUS[i]%total),i))
+    for i in order[:remaining]:allocated[i]+=1
+    parts={};audit={};cursor=0
+    for name,floor,more in zip(CANDIDATE_STAGES,CANDIDATE_MIN,allocated):
+        n=floor+3+more
+        block=dev[cursor:cursor+n];cursor+=n
+        boundary=dev[cursor] if cursor<len(dev) else cutoff
+        part=eligible.loc[eligible.date.isin(block)&(eligible.label_end<boundary)].copy()
+        actual=part.date.nunique()
+        if actual!=n-3 or actual<floor or part.target.nunique()!=2:
+            raise ValueError("Insufficient purged candidate stage "+name)
+        parts[name]=part
+        audit[name]={"start":part.date.min().date().isoformat(),
+                     "end":part.date.max().date().isoformat(),
+                     "label_end":part.label_end.max().date().isoformat(),
+                     "next_start":boundary.date().isoformat(),
+                     "raw_origins":n,"purged_origins":n-actual,
+                     "dates":actual,"nonoverlapping_3session_windows":(actual+2)//3}
+    test=eligible.loc[eligible.date>=cutoff].copy()
+    if test.target.nunique()!=2:raise ValueError("Insufficient candidate evaluation classes")
+    parts["F"]=test
+    audit["F"]={"start":test.date.min().date().isoformat(),"end":test.date.max().date().isoformat(),
+                "label_end":test.label_end.max().date().isoformat(),"next_start":None,
+                "raw_origins":len(evaluation),"purged_origins":0,
+                "dates":len(evaluation),"nonoverlapping_3session_windows":(len(evaluation)+2)//3}
+    return parts,{"schema":1,"family":CANDIDATE_FAMILY,"horizon":3,
+                  "selection":"fixed_date_budget_no_outcome_selection","stages":audit,
+                  "evaluation_scope":"retrospective_exploratory_not_confirmatory",
+                  "final_calibration_policy":"identity_prespecified",
+                  "B_input_scope":"A1-trained arms and A3-selected reference; out-of-sample, no B refit of arms"}
+
+def candidate_development(parts,reference_for,pred):
+    """Freeze each learned policy before using it on the next stage."""
+    b,c=parts["B"],parts["C"]
+    # B arm probabilities are genuine OOS from A1, with the reference
+    # mapping/policy selected on A3. C selects the B-fitted cognitive policy.
+    state=cognition.fit(b,c,reference_for(b),reference_for(c),pred,pred,3)
+    state["reference_selection_end"]=parts["A3"].label_end.max().date().isoformat()
+    state["validation_design"]="A-F_purged_v1"
+    def probabilities(name):
+        rows=parts[name]
+        return cognition.apply(state,rows,reference_for(rows),pred)[0]
+    d1,d2=parts["D1"],parts["D2"]
+    p1,p2=probabilities("D1"),probabilities("D2")
+    unified,audit=fit_unified(parts["A1"],d1,d2,p1,p2,3)
+    # Identity is predeclared rather than fitting a new mapping that would
+    # invalidate the existing coherent signed distribution and ledger mix.
+    # E1 assesses calibration; E2 estimates support and assesses fixed risk.
+    e1,e2=parts["E1"],parts["E2"]
+    q1,q2=probabilities("E1"),probabilities("E2")
+    support_state=probability_support(e2.target,q2)
+    diagnostics={"E1_probability_assessment":evaluate(e1.target,q1),
+                 "E2_probability_assessment":evaluate(e2.target,q2),
+                 "E2_fixed_distribution_assessment":unified_score(unified,e2,q2,3),
+                 "E2_support_scope":"post_gate_fixed_policy"}
+    return state,unified,audit,support_state,diagnostics
+
 def baselines(train,test):
     prior=float(train.target.mean())
     stats=train.groupby("symbol").target.agg(["sum","count"])
@@ -108,7 +202,10 @@ def gate(test,p,base,horizon,calibrated):
                     for n in base))
     return passed,score,scores,intervals
 
-def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None,observed_before=None,pit_config=None):
+def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None,research_dir=None,observed_before=None,pit_config=None,*,model_family=None):
+    if model_family not in (None,CANDIDATE_FAMILY):raise ValueError("Unknown training model family")
+    candidate=model_family==CANDIDATE_FAMILY
+    if candidate and horizon!=3:raise ValueError("2.0-cognitive requires a three-session horizon")
     if not isinstance(horizon,int) or not 1<=horizon<=30:
         raise ValueError("Horizon must be an integer from 1 to 30 sessions")
     prices,events=normalize(prices,events,as_of)
@@ -121,12 +218,18 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
         from .pit_bridge import augment,coverage
         data,cols,pit_contract,pit_manifest=augment(data,cols,pit_config,observed_before)
     eligible=data.loc[context_complete(data,cols)].dropna(subset=["ret60","vol20","target","label_end","future_return"])
-    train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
+    if candidate:
+        parts,chronology=candidate_blocks(eligible,holdout_start,targets.symbol.unique())
+        train,test=parts["A1"],parts["F"]
+        cal=pd.concat([parts[n] for n in CANDIDATE_STAGES[1:]]).sort_index()
+        cal_start,test_start=parts["A2"].date.min(),test.date.min()
+    else:
+        train,cal,test,cal_start,test_start=split(eligible,horizon,holdout_start)
     if pit_contract is not None and (any(coverage(part)<.8 for part in (train,cal,test)) or coverage(data.loc[data.date==data.date.max()])!=1.):
         raise ValueError("PIT research requires 80% complete price-feature coverage in each partition")
     recipes,weights,regimes,inner_scores,audit,stack,stack_audit=select_nested(train,cols)
     models=fit_family(train,cols,recipes)
-    early,late=calibration_parts(cal)
+    early,late=(parts["A2"],parts["A3"]) if candidate else calibration_parts(cal)
     base_state=fit_baselines(train)
     short_expert=fit_short_expert(train,cols)
     temporal=fit_temporal(train,cols)
@@ -136,7 +239,7 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     late_p,_=stacked_probability(intermediate,late)
     # Keep reference selection independent of the later cognitive gate.
     independent=False
-    if horizon==3 and early.date.nunique()>=100 and late.date.nunique()>=90:
+    if not candidate and horizon==3 and early.date.nunique()>=100 and late.date.nunique()>=90:
         rf,rs=calibration_parts(early)
         cf,cg=calibration_parts(late)
         independent=(rf.target.nunique()==2 and cf.date.nunique()>=cognition.MIN_FIT_DATES and cg.date.nunique()>=cognition.MIN_GATE_DATES)
@@ -165,8 +268,21 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     if horizon==3:
         raw,hashes=research.inputs(research_dir)
         shadow=research.fit(prices,train,raw,cal_start,only_world=research_dir is None)
-        cal_pred=research.predict(shadow,prices,cal,raw)
-        if independent:
+        if candidate:
+            post_reference=pd.concat([parts[n] for n in ("B","C","D1","D2","E1","E2")]).sort_index()
+            cal_pred=research.predict(shadow,prices,post_reference,raw)
+            def reference_for(rows):
+                if online_policy!="static":
+                    return extract_online(replay_frame,replays[online_policy],rows)[0]
+                raw_p,_=stacked_probability(intermediate,rows)
+                return apply_calibration(raw_p,calibrator,calibration_policy)
+            cognitive,unified,unified_audit,candidate_support,diagnostics=candidate_development(parts,reference_for,cal_pred)
+            chronology["diagnostics"]=diagnostics
+        else:
+            cal_pred=research.predict(shadow,prices,cal,raw)
+        if candidate:
+            pass  # The A-F path already froze the gate before D/E.
+        elif independent:
             raw_late=pd.Series(late_cal,index=late.index)
             cognitive=cognition.fit(cf,cg,raw_late.loc[cf.index].to_numpy(),raw_late.loc[cg.index].to_numpy(),cal_pred,cal_pred,horizon)
             cognitive["reference_selection_end"]=ref_select.label_end.max().date().isoformat()
@@ -175,10 +291,12 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
             cognitive=cognition.fit(early.iloc[:0],late,[],late_cal,{},cal_pred,horizon)
             cognitive["reason"]="insufficient_independent_cognitive_blocks"
             cognitive["validation_design"]="reference_fallback"
-        early_cal,_=cognition.apply(cognitive,early,early_cal,cal_pred)
-        late_cal,_=cognition.apply(cognitive,late,late_cal,cal_pred)
+        if not candidate:
+            early_cal,_=cognition.apply(cognitive,early,early_cal,cal_pred)
+            late_cal,_=cognition.apply(cognitive,late,late_cal,cal_pred)
         research_test=research.predict(shadow,prices,test,raw)
-    unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
+    if not candidate:
+        unified,unified_audit=fit_unified(train,early,late,early_cal,late_cal,horizon)
     bundle={"version":VERSION,"horizon":horizon,"features":cols,"models":models,
             "calibrator":calibrator,"weights":weights,"regime_weights":regimes,
             "stack_weights":stack,"baseline_state":base_state,"short_expert":short_expert,"temporal":temporal,"calibration_policy":calibration_policy,
@@ -210,8 +328,13 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     q,mean=joint["q"],joint["mean"]
     baseline=baseline_predictions(base_state,test)
     # Policy support is estimated on development calibration only, never the final holdout.
-    policy_p=late_cal
-    bundle["probability_support"]=probability_support(late.target,policy_p)
+    if candidate:
+        bundle["probability_support"]=candidate_support
+        bundle["model_family"]=CANDIDATE_FAMILY
+        bundle["candidate_chronology"]=chronology
+    else:
+        policy_p=late_cal
+        bundle["probability_support"]=probability_support(late.target,policy_p)
     bundle["model_version_context"]="historical research; no trading signal"
     approved,score,scores,intervals=gate(test,p,baseline,horizon,True)
     dist=unified_score(unified,test,p,horizon)
@@ -224,8 +347,8 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     distribution_ok=(.85<=dist["coverage90"]<=.95 and
                      dist["crps"]<min(base_dist["crps"],static_dist["crps"]) and
                      dist["interval_score"]<min(base_dist["interval_score"],static_dist["interval_score"]))
-    bundle["historical_evidence"]=bool(approved and registry is not None)
-    bundle["distribution_evidence"]=bool(distribution_ok)
+    bundle["historical_evidence"]=bool(not candidate and approved and registry is not None)
+    bundle["distribution_evidence"]=bool(not candidate and distribution_ok)
     bundle["prices_sha256"]=fingerprint(prices)
     bundle["events_sha256"]=fingerprint(events) if events is not None else None
     from .identity import implementation
@@ -239,6 +362,9 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
         "holdout_start":bundle["holdout_start"],"holdout_end":bundle["holdout_end"],
         "numpy":np.__version__,"sklearn":sklearn.__version__,
         "pandas":pd.__version__},sort_keys=True).encode()).hexdigest()[:24]
+    if candidate:
+        bundle["model_id"]=hashlib.sha256(json.dumps({"base":bundle["model_id"],"family":CANDIDATE_FAMILY,
+            "chronology":chronology},sort_keys=True,allow_nan=False).encode()).hexdigest()[:24]
     bundle["synthetic"]=bool(prices.symbol.str.startswith("DEMO_").any())
     scored=test[["date","symbol","regime","target"]].copy()
     scored["p"]=p
@@ -290,6 +416,10 @@ def run(prices,events=None,horizon=3,registry=None,as_of=None,holdout_start=None
     if pit_contract is not None:
         report["pit_data"]={"contract":pit_contract,"manifest":pit_manifest,
                             "coverage":{k:coverage(v) for k,v in (("train",train),("calibration",cal),("test",test))}}
+    if candidate:
+        report["model_family"]=CANDIDATE_FAMILY
+        report["candidate_chronology"]=chronology
+        report["evidence"].update(passed=False,reason="candidate_exploratory_consumed_history")
     report["research"]=research.catalog("three_session_only" if horizon!=3 else "research_not_requested")
     if shadow is not None:
         bundle["research_shadow"]=shadow
@@ -438,6 +568,9 @@ def predict_saved(bundle,prices,events=None,as_of=None,research_dir=None,observe
         report={"version":bundle["version"],"model_id":bundle["model_id"],
                 "horizon_sessions":bundle["horizon"],**forecast_panel(bundle,data,pred)}
         if "cognitive_core" in bundle:report["cognitive_core"]=bundle["cognitive_core"]
+        if bundle.get("model_family")==CANDIDATE_FAMILY:
+            report["model_family"]=CANDIDATE_FAMILY
+            report["candidate_chronology"]=bundle["candidate_chronology"]
         report["observation_cutoff"]=cut.isoformat()
         report["receipt_evidence"]={"features":"observed_auxiliary_only" if pit_manifest is not None else "historical_vendor_bars","target":"legacy_adjusted_close","online_replay":"historical_label_maturity_not_receipt_certified"}
         if pit_manifest is not None:report["pit_data"]={"contract":bundle["pit_contract"],"manifest":pit_manifest}
