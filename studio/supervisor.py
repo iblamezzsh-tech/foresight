@@ -15,7 +15,7 @@ import sys
 from threading import Thread
 import time
 
-from .contracts import command,decode,wire,MAX_MESSAGE,interpreter
+from .contracts import command,decode,wire,MAX_MESSAGE,interpreter,RESEARCH_KINDS
 from .persistence import Jobs,WorkspaceLock,atomic_json
 from .resources import admission,measure,worker_env
 
@@ -119,6 +119,32 @@ def receive(queue):
 
 
 def publish(root,kind,directory):
+    if kind in RESEARCH_KINDS:
+        from foresight.command_center import _decode,_read,_report,MAX_REPORT
+        result=_decode(_read(directory/"stdout.log",MAX_REPORT))
+        if not isinstance(result,dict):
+            raise ValueError("Invalid native research receipt")
+        atomic_json(directory/"result.json",result)
+        if kind=="autonomous":
+            status=result.get("status")
+            if status not in ("recorded","already_recorded","outside_origin_window"):
+                raise ValueError("Autonomous cycle did not complete: "+str(status)[:80])
+            if status=="recorded":
+                report=_report(result["forecast"])
+                report["studio_provenance"]={"job_id":directory.name,"operation":kind,"source":"native_engine"}
+                atomic_json(root/"reports/latest.json",report)
+            return "Native autonomous status: "+status
+        if kind=="warehouse_forecast":
+            report=_report(result)
+            report["studio_provenance"]={"job_id":directory.name,"operation":kind,"source":"native_engine"}
+            atomic_json(root/"reports/latest.json",report)
+        if kind=="warehouse_export" and not (directory/"snapshot.csv").is_file():
+            raise ValueError("Native snapshot export missing")
+        if kind=="warehouse_health":
+            return "Warehouse: "+str(result.get("snapshot_count","unknown"))+" snapshots; integrity "+str(result.get("integrity","unknown"))[:80]
+        if kind=="compare":
+            return "Native comparison: passed="+str(result.get("passed"))+"; rows="+str(result.get("rows","unknown"))+"; "+str(result.get("reason","see result.json"))[:100]
+        return "Native result.json available"
     if kind not in ("train","forecast","record"):
         if kind in ("demo","market") and not (directory/"prices.csv").is_file():
             raise ValueError("Native command did not produce a dataset")
@@ -213,8 +239,8 @@ def run(root):
                     try:
                         if a["proc"].returncode!=0:
                             raise ValueError("Native process failed; inspect job stderr")
-                        publish(root,a["kind"],a["directory"])
-                        jobs.finish(a["id"],"completed",str(a["directory"].relative_to(root)))
+                        detail=publish(root,a["kind"],a["directory"])
+                        jobs.finish(a["id"],"completed",detail or str(a["directory"].relative_to(root)))
                         refresh.set()
                     except Exception as exc:
                         jobs.finish(a["id"],"failed",str(exc)[:300])
@@ -228,7 +254,7 @@ def run(root):
                         streams=[]
                         try:
                             directory.mkdir(exist_ok=False)
-                            cmd=command(root,row["kind"],json.loads(row["args"]),directory)
+                            cmd=command(root,row["kind"],json.loads(row["args"]),directory,materialize=True)
                             streams=[(directory/"stdout.log").open("xb"),(directory/"stderr.log").open("xb")]
                             # Run the native CLI under its independent writer lease.
                             cmd=[interpreter(),"-u","-m","studio.native_worker","--workspace",str(root),"--job",row["id"],"--",*cmd[4:]]

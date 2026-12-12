@@ -184,6 +184,80 @@ class RuntimeTests(unittest.TestCase):
         execute("record",{"prices":prices,"model":mid,"confirm":True},success=False)
         self.assertEqual(report.read_bytes(),before)
 
+    def test_managed_research_contracts(self):
+        directory=self.root/"job"
+        directory.mkdir()
+        (self.root/"source.csv").write_text("date,symbol,close,volume\\n")
+        args={"dataset":"market_us","kind":"prices","file":"source.csv"}
+        cmd=command(self.root,"warehouse_import",args,directory)
+        self.assertIn("studio_user_csv",cmd)
+        self.assertIn(str(self.root/"warehouse.sqlite"),cmd)
+        for bad in ({"dataset":"../escape"},{"file":"../outside.csv"},{"kind":"unknown"}):
+            with self.assertRaises(ValueError):
+                command(self.root,"warehouse_import",{**args,**bad},directory)
+        auto={"dataset":"market_us","model":"a"*24,"symbols":["AAPL"],"start":"2023-01-01","confirm":True}
+        command(self.root,"autonomous",auto,directory)
+        self.assertFalse((directory/"autonomous.json").exists())
+        cmd=command(self.root,"autonomous",auto,directory,materialize=True)
+        cfg=json.loads((directory/"autonomous.json").read_text())
+        self.assertEqual(cmd[-2:],["--cycles","1"])
+        self.assertEqual(cfg["jobs"][0]["args"]["end"],"latest_completed")
+        self.assertEqual(cfg["ledger"],str(self.root/"ledger.sqlite"))
+        self.assertFalse(cfg["continual_research"])
+        for bad in ({"confirm":False},{"config":"other.json"},{"symbols":["--bad"]}):
+            with self.assertRaises(ValueError):
+                command(self.root,"autonomous",{**auto,**bad},directory)
+        (self.root/"ledger.sqlite").touch()
+        cmp={"champion":"a"*24,"challenger":"b"*24,"start":"2026-01-01","end":"2026-02-01"}
+        self.assertIn("compare",command(self.root,"compare",cmp,directory))
+        with self.assertRaises(ValueError):
+            command(self.root,"compare",{**cmp,"start":"2025-01-01"},directory)
+
+    def test_native_warehouse_import_export_health(self):
+        from datetime import datetime,timezone
+        from studio.supervisor import publish
+        from foresight.__main__ import demo
+        demo().to_csv(self.root/"source.csv",index=False)
+        env=os.environ.copy()
+        env["PYTHONPATH"]=str(Path(__file__).resolve().parents[1])
+        jobs=Jobs(self.root)
+        def execute(kind,args):
+            job=jobs.submit(kind,kind,args)
+            jobs.start(job)
+            directory=self.root/"jobs"/job
+            directory.mkdir(parents=True)
+            cmd=command(self.root,kind,args,directory,materialize=True)
+            native=[sys.executable,"-m","studio.native_worker","--workspace",str(self.root),"--job",job,"--",*cmd[4:]]
+            proc=subprocess.run(native,cwd=self.root,env=env,capture_output=True,timeout=60)
+            self.assertEqual(proc.returncode,0,proc.stderr.decode(errors="replace"))
+            (directory/"stdout.log").write_bytes(proc.stdout)
+            publish(self.root,kind,directory)
+            jobs.finish(job,"completed","native receipt")
+            return directory,json.loads((directory/"result.json").read_text())
+        execute("warehouse_import",{"dataset":"fixture","kind":"prices","file":"source.csv"})
+        _,health=execute("warehouse_health",{})
+        self.assertEqual(health["snapshot_count"],1)
+        self.assertEqual(health["integrity"],"ok")
+        directory,_=execute("warehouse_export",{"dataset":"fixture","cutoff":datetime.now(timezone.utc).isoformat()})
+        self.assertTrue((directory/"snapshot.csv").is_file())
+        self.assertTrue((directory/"snapshot.csv.manifest.json").is_file())
+        self.assertFalse((self.root/"ledger.sqlite").exists())
+
+    def test_autonomous_receipt_failure_and_noop(self):
+        from studio.supervisor import publish
+        directory=self.root/"job"
+        directory.mkdir()
+        log=directory/"stdout.log"
+        for status in ("outside_origin_window","already_recorded"):
+            log.write_text(json.dumps({"status":status}))
+            self.assertIn(status,publish(self.root,"autonomous",directory))
+            self.assertFalse((self.root/"reports/latest.json").exists())
+        for status in ("collection_failed","cycle_failed","window_closed_after_collection"):
+            log.write_text(json.dumps({"status":status}))
+            with self.assertRaises(ValueError):
+                publish(self.root,"autonomous",directory)
+            self.assertEqual(json.loads((directory/"result.json").read_text())["status"],status)
+
 
 if __name__=="__main__":
     unittest.main()
