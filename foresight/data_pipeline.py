@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import io
 import math
+import os
+from contextlib import closing
 import pandas as pd
 
 from .data_intelligence import utc
@@ -48,6 +50,13 @@ def sync(w,jobs,force=False):
     for j in jobs:
         name=j["dataset"]
         try:
+            adapter=j["adapter"]
+            blocked=("FRED_API_KEY" if adapter=="alfred" and not os.environ.get("FRED_API_KEY","").strip() else
+                     "SEC_USER_AGENT" if adapter in {"sec","filings"} and "@" not in os.environ.get("SEC_USER_AGENT","") else None)
+            if blocked:
+                w.failure(name,ADAPTERS[adapter][1],"missing_configuration:"+blocked)
+                results.append({"dataset":name,"status":"blocked","required_env":blocked})
+                continue
             if not force:
                 try:
                     row,_=w.snapshot(name)
@@ -57,14 +66,17 @@ def sync(w,jobs,force=False):
                 else:
                     elapsed=(pd.Timestamp(utc())-pd.Timestamp(row["observed_at"])).total_seconds()/3600
                     kind,provider,_=ADAPTERS[j["adapter"]]
-                    if row["kind"]==kind and row["provider"]==provider and row["spec"].get("request")==j["args"] and elapsed<float(j.get("refresh_hours",0)):
+                    with closing(w.connect()) as db:
+                        failed=db.execute("SELECT 1 FROM failures WHERE dataset=? AND provider=? AND observed_at>=? LIMIT 1",
+                                          (name,provider,row["observed_at"])).fetchone()
+                    if failed is None and row["kind"]==kind and row["provider"]==provider and row["spec"].get("request")==j["args"] and elapsed<float(j.get("refresh_hours",0)):
                         results.append({"dataset":name,"status":"fresh","snapshot":row["id"]})
                         continue
             info=collect(w,name,j["adapter"],j["args"])
             results.append({"dataset":name,"status":"collected","snapshot":info["snapshot"]})
         except Exception as exc:
             results.append({"dataset":name,"status":"failed","reason":type(exc).__name__})
-    return {"complete":all(x["status"]!="failed" for x in results),"jobs":results}
+    return {"complete":all(x["status"] in {"fresh","collected"} for x in results),"jobs":results}
 
 
 def forecast(w,registry,model_id,price_dataset,event_datasets,cutoff,max_age_hours=24,research_dir=None,pit_config=None):
