@@ -36,6 +36,20 @@ python -m unittest discover -s tests -v
 ```
 The demo data are **synthetic**. Its scores are not real market performance.
 
+### Delegated CLI routes
+
+The following three routes are dispatched before the root argparse parser and therefore do not appear in `python -m foresight --help`. Their own help is available directly:
+
+```sh
+python -m foresight command-center --help
+python -m foresight autonomous --help
+python -m foresight data --help
+```
+
+- `command-center`: inspect a local report, registry and optional ledger; use `--snapshot` for JSON without serving HTTP. See [Command Center](docs/command-center.md).
+- `autonomous`: run the configured native research cycle (`--config`, `--cycles`, `--poll-seconds`); it may collect data and write research state, so use only an explicitly reviewed configuration.
+- `data`: warehouse import, capture, validation, feature and forecast operations; use `python -m foresight data <command> --help` for subcommand options. See [Data Intelligence V3](docs/data-intelligence-v3.md).
+
 ## Real data
 Provide a CSV with date,symbol,close,volume (adjusted close, consistent volume; complete NASDAQ trading sessions, chronological daily observations). Optional sources:
 ```sh
@@ -52,7 +66,7 @@ Set SEC_USER_AGENT to a descriptive organization/contact email for EDGAR and ALP
 - Prediction core: nested chronological model selection, regime-aware ensemble, separate calibration, frozen evaluated models, five baselines, distribution forecasts and local prospective learning ledger. See [prediction methodology](docs/prediction-core.md).
 - Prediction is close-to-close directional research, not a tradable return estimate. No commissions, slippage, execution simulator, calibration study, or survivorship-bias adjustment yet.
 - JSON output includes dataset date, features, training/test counts and metrics. Optional append-only forecast journal: --journal data/forecasts.jsonl. Do not treat old forecasts as live prices.
-- No external generative AI API or GPU required. Local registry, prospective evaluation and reviewed promotion are available; live deployment and scheduling are not enabled.
+- No external generative AI API or GPU required. Local registry, prospective evaluation and reviewed promotion are available; live trading deployment is not enabled. Observed-evidence and prospective-research workflows define opt-in weekday schedules gated by `FORESIGHT_PROSPECTIVE_ENABLED=true`; the scheduled runs inspected for the 2026-12-12 audit were skipped. Manual dispatch can run these write-capable research workflows. See [integration V4](docs/integration-v4.md).
 
 ## Event CSV schema
 symbol,available_on,kind,value,source,event_id
@@ -60,7 +74,7 @@ Kinds: news_sentiment ([-1,1]), revenue, net_income. Each row is a public releas
 
 Research only. No investment advice, no orders, no guaranteed accuracy.
 
-A fixed retrospective price-only benchmark is available in scripts/benchmark.py (see methodology). No trade execution and no established predictive edge. Use --holdout-start to reserve a new nonoverlapping historical evaluation window.
+A fixed retrospective price-only benchmark is available in scripts/benchmark.py (see methodology). No trade execution and no established predictive edge. Use --holdout-start to reserve a new nonoverlapping historical evaluation window. The consumed 2025 benchmark window is exploratory only: do not re-run or tune on it. `scripts/benchmark_v05.py`, `scripts/benchmark_v06.py`, `scripts/benchmark_v07.py`, `scripts/benchmark_v071.py` and `scripts/benchmark_v08.py` are historical scripts, **not version-locked**: they import the current `run_prediction`, so their filenames do not recreate an original runtime. Preserve their provenance and use the original source/environment for historical replay.
 
 ## Research documentation
 

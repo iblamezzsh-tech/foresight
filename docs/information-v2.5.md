@@ -1,9 +1,8 @@
 # Information Intelligence V2.5
 
-Section 02 only. The new features flow through the existing optional
-information_v2 expert and zero-weight research interface. No primary
-probabilities are modified. New model artifacts use a new feature version
-and require refitting; older frozen primary models are not changed.
+Section 02 only. The features flow through the optional `information_v2` expert. New model artifacts use a new feature version; older frozen primary models are not changed.
+
+Current three-session models may use five eligible cognitive arms: `neural_world`, `factor`, `deep`, `transfer` and `information_v2`. The legacy research-expert field retains raw `weight: 0`; this does not imply zero effective weight. Only the validated cognitive gate can assign these arms primary probability weight; an active policy retains reference weight >= 0.20. A failed gate falls back to the reference path, which may include online replay and is not necessarily authentic frozen V0.9. Legacy event, earnings, filing and headline experts, recorded-feedback bandit and adaptive fusion remain diagnostic with respect to `p_up` (zero effective weight). Actual contributions are reported in `cognitive_core.effective_weights` and `expert_contributions[].primary_weight`; `contribution_roles` distinguishes `cognitive_input` from `diagnostic_shadow`. Existing frozen bundles and historical records are preserved; saved inference follows the selected bundle's policy.
 
 ## Claim intelligence and evidence
 Metric-specific clauses distinguish reported, forecast, negated, uncertain,
