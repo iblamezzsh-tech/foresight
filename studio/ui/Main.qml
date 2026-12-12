@@ -41,6 +41,8 @@ ApplicationWindow {
     property string modelId: ""
     property string forecastFilter: ""
     property string explanationSymbol: ""
+    property string researchDataset: "market_us"
+    property string researchCutoff: ""
     property string jobFilter: "All"
     property var chosenJob: null
     readonly property var sections: [
@@ -56,7 +58,7 @@ ApplicationWindow {
     function percent(v) { return typeof v === "number" && isFinite(v) ? (v*100).toFixed(1)+"%" : "—" }
     function gb(v) { return typeof v === "number" ? (v/1073741824).toFixed(1)+" GB" : "—" }
     function friendly(v) {
-        var names = {demo:"Sinov ma’lumoti",market:"Ma’lumot yuklash",train:"Model o‘rgatish",forecast:"Bashorat",record:"Bashoratni qayd etish",settle:"Natijani tekshirish",staged:"Yangilanish tayyor",checking:"Tekshirilmoqda",unconfigured:"Sozlanmagan",blocked:"Yangilanish bloklangan",not_reported:"Hali ma’lumot yo‘q", reported:"Ma’lumot bor", available:"Mavjud",
+        var names = {demo:"Sinov ma’lumoti",market:"Ma’lumot yuklash",train:"Model o‘rgatish",warehouse_import:"Warehouse import",warehouse_market:"Warehouse market",warehouse_export:"Warehouse export",warehouse_health:"Warehouse health",warehouse_verify:"Warehouse verify",warehouse_forecast:"Warehouse bashorati",autonomous:"Autonomous Research",compare:"Model taqqoslash",review_baselines:"Baseline tahlili",review_experts:"Ekspert tahlili",forecast:"Bashorat",record:"Bashoratni qayd etish",settle:"Natijani tekshirish",staged:"Yangilanish tayyor",checking:"Tekshirilmoqda",unconfigured:"Sozlanmagan",blocked:"Yangilanish bloklangan",not_reported:"Hali ma’lumot yo‘q", reported:"Ma’lumot bor", available:"Mavjud",
             empty:"Bo‘sh", unavailable:"Mavjud emas", error:"Xato", partial:"Qisman",
             not_configured:"Sozlanmagan", model_required:"Model kerak", model_mismatch:"Model mos emas",
             current:"Eng yangi", matured:"Muddat tugagan", not_yet_matured:"Muddat tugamagan",
@@ -89,8 +91,8 @@ ApplicationWindow {
     function go(n) { page=n }
     function useData(path,n) { dataPath=path; go(n) }
     function useModel(id) { modelId=id; go(1) }
-    function jobPath(j) { return "jobs/"+j.id+"/prices.csv" }
-    function datasets() { return jobs.filter(function(j){return j.state==="completed" && (j.kind==="demo" || j.kind==="market")}) }
+    function jobPath(j) { return "jobs/"+j.id+(j.kind==="warehouse_export"?"/snapshot.csv":"/prices.csv") }
+    function datasets() { return jobs.filter(function(j){return j.state==="completed" && (j.kind==="demo" || j.kind==="market" || (j.kind==="warehouse_export" && String(j.detail||"").indexOf("Warehouse prices snapshot;")===0))}) }
     function activeJob() { return jobs.find(function(j){return j.id===run.active}) }
     function filteredForecasts() {
         var needle=forecastFilter.trim().toUpperCase()
@@ -642,6 +644,25 @@ ApplicationWindow {
                                 StudioButton { text:"Sinov ma’lumoti yaratish"; enabled:studio.connected; onClicked:studio.submit("demo","{}") }
                             }
                         }
+                        Panel {
+                            implicitHeight:warehouseForm.implicitHeight+32
+                            ColumnLayout {
+                                id:warehouseForm; anchors.fill:parent; anchors.margins:16; spacing:9
+                                Head { text:"Data Intelligence Warehouse"; font.pixelSize:18 }
+                                Caption { text:"Versiyalangan ma’lumotlar ombori. Har bir import yoki yuklash asl kuzatuv vaqtini saqlaydi. Natija va manifest ish papkasida." }
+                                Field { text:win.researchDataset; onTextEdited:win.researchDataset=text; placeholderText:"Dataset ID" }
+                                ComboBox { id:warehouseKind; model:["prices","events","vintages"]; Layout.fillWidth:true }
+                                Field { id:warehouseFile; placeholderText:"Workspace ichidagi CSV manzili" }
+                                StudioButton { text:"CSV import"; enabled:studio.connected && warehouseFile.text.trim()!==""; onClicked:studio.submit("warehouse_import",JSON.stringify({dataset:win.researchDataset,kind:warehouseKind.currentText,file:warehouseFile.text.trim()})) }
+                                StudioButton { text:"Bozor ma’lumotini Warehouse’ga yig‘ish"; enabled:studio.connected && symbols.text.trim()!=="" && startDate.text!=="" && endDate.text!==""; onClicked:studio.submit("warehouse_market",JSON.stringify({dataset:win.researchDataset,symbols:symbols.text.trim().toUpperCase().split(/\s+/),start:startDate.text,end:endDate.text})) }
+                                Field { text:win.researchCutoff; onTextEdited:win.researchCutoff=text; placeholderText:"Cutoff: YYYY-MM-DDTHH:MM:SS+00:00" }
+                                StudioButton { text:"Snapshot eksport"; enabled:studio.connected && win.researchCutoff!==""; onClicked:studio.submit("warehouse_export",JSON.stringify({dataset:win.researchDataset,cutoff:win.researchCutoff})) }
+                                RowLayout {
+                                    StudioButton { text:"Warehouse holati"; enabled:studio.connected; onClicked:{studio.submit("warehouse_health","{}");win.go(5)} }
+                                    StudioButton { text:"Butunlikni tekshirish"; enabled:studio.connected; onClicked:{studio.submit("warehouse_verify","{}");win.go(5)} }
+                                }
+                            }
+                        }
                         Head { text:"Tayyor ma’lumotlar"; font.pixelSize:18 }
                         Empty { visible:win.datasets().length===0; heading:"Hali tayyor ma’lumot yo‘q"; message:"Avval ma’lumot yuklang yoki sinov ma’lumoti yarating. So‘ng uni model o‘rgatishda ishlating." }
                         Repeater {
@@ -652,7 +673,7 @@ ApplicationWindow {
                                 ColumnLayout {
                                     anchors.fill:parent; anchors.margins:12; spacing:7
                                     RowLayout {
-                                        Body { text:(modelData.kind==="demo"?"Sun’iy ma’lumot":"Bozor ma’lumoti")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
+                                        Body { text:(modelData.kind==="demo"?"Sun’iy ma’lumot":modelData.kind==="warehouse_export"?"Warehouse snapshot":"Bozor ma’lumoti")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
                                         StateChip { code:"completed" }
                                     }
                                     RowLayout {
@@ -690,6 +711,40 @@ ApplicationWindow {
                                 CheckBox { id:settleConfirm; text:"Natijalarni Ledger’da tekshirishni tasdiqlayman"; checked:false; Layout.fillWidth:true }
                                 StudioButton { text:"Yetilgan natijalarni tekshirish"; enabled:studio.connected && settleConfirm.checked && win.dataPath.trim()!=="" && win.snap.ledger && ["available","empty"].indexOf(win.snap.ledger.status)>=0; onClicked:{studio.submit("settle",JSON.stringify({prices:win.dataPath}));settleConfirm.checked=false} }
                                 StudioButton { text:"Jarayonlarni ko‘rish"; onClicked:win.go(5) }
+                            }
+                        }
+                        Panel {
+                            implicitHeight:autoForm.implicitHeight+32
+                            ColumnLayout {
+                                id:autoForm; anchors.fill:parent; anchors.margins:16; spacing:9
+                                Head { text:"Autonomous Research"; font.pixelSize:18 }
+                                Caption { text:"Bitta nazoratli sikl: joriy sessiya ma’lumoti, model bashorati, yetilgan natijalar, Ledger qaydi. Sessiya oynasi yopiq bo‘lsa yangi bashorat yozilmaydi. Avtomatik model almashtirish yo‘q." }
+                                Caption { text:"Model: "+win.value(win.modelId)+" · Dataset: "+win.researchDataset }
+                                Field { id:autoSymbols; placeholderText:"Modelning to‘liq aksiya ro‘yxati" }
+                                Field { id:autoStart; placeholderText:"Tarix boshlanishi YYYY-MM-DD" }
+                                CheckBox { id:continualResearch; text:"Yetilgan dalillar asosida native continual research (ixtiyoriy)"; checked:false; Layout.fillWidth:true }
+                                CheckBox { id:autoConfirm; text:"Bir sikl va Ledger qaydini tasdiqlayman"; checked:false; Layout.fillWidth:true }
+                                StudioButton { text:"Autonomous siklni boshlash"; primary:true; enabled:studio.connected && autoConfirm.checked && /^[a-f0-9]{24}$/.test(win.modelId) && autoSymbols.text.trim()!=="" && autoStart.text!==""; onClicked:{studio.submit("autonomous",JSON.stringify({dataset:win.researchDataset,model:win.modelId,symbols:autoSymbols.text.trim().toUpperCase().split(/\s+/),start:autoStart.text,confirm:true,continual_research:continualResearch.checked}));autoConfirm.checked=false;win.go(5)} }
+                                Rule {}
+                                Head { text:"Warehouse orqali bashorat"; font.pixelSize:16 }
+                                Caption { text:"Kuzatilgan snapshotlar va aniq cutoff orqali native forecast. Sertifikatlanmagan manbalar abstain holatini saqlaydi." }
+                                Field { id:eventDatasets; placeholderText:"Ixtiyoriy event dataset ID’lari (bo‘sh joy bilan)" }
+                                StudioButton { text:"Warehouse bashoratini boshlash"; enabled:studio.connected && /^[a-f0-9]{24}$/.test(win.modelId) && win.researchCutoff!==""; onClicked:{studio.submit("warehouse_forecast",JSON.stringify({dataset:win.researchDataset,events:eventDatasets.text.trim()?eventDatasets.text.trim().split(/\s+/):[],model:win.modelId,cutoff:win.researchCutoff}));win.go(5)} }
+                            }
+                        }
+                        Panel {
+                            implicitHeight:labForm.implicitHeight+32
+                            ColumnLayout {
+                                id:labForm; anchors.fill:parent; anchors.margins:16; spacing:9
+                                Head { text:"Experiment Lab"; font.pixelSize:18 }
+                                Caption { text:"Faqat 2025 dan keyingi prospektiv, yetilgan Ledger natijalari. Modelni avtomatik tanlamaydi; dalil yetarli bo‘lmasa native test rad etadi. To‘liq natija result.json faylida." }
+                                Field { id:champion; placeholderText:"Reference model ID (24 belgi)" }
+                                Field { id:challenger; placeholderText:"Candidate model ID (24 belgi)" }
+                                Field { id:reviewStart; placeholderText:"Boshlanish YYYY-MM-DD (2026+)" }
+                                Field { id:reviewEnd; placeholderText:"Tugash YYYY-MM-DD" }
+                                StudioButton { text:"Ikki modelni taqqoslash"; enabled:studio.connected && /^[a-f0-9]{24}$/.test(champion.text) && /^[a-f0-9]{24}$/.test(challenger.text) && reviewStart.text!=="" && reviewEnd.text!==""; onClicked:{studio.submit("compare",JSON.stringify({champion:champion.text,challenger:challenger.text,start:reviewStart.text,end:reviewEnd.text}));win.go(5)} }
+                                StudioButton { text:"Baseline tahlili"; enabled:studio.connected && /^[a-f0-9]{24}$/.test(win.modelId) && reviewStart.text!=="" && reviewEnd.text!==""; onClicked:{studio.submit("review_baselines",JSON.stringify({model:win.modelId,start:reviewStart.text,end:reviewEnd.text}));win.go(5)} }
+                                StudioButton { text:"Ekspertlar tahlili"; enabled:studio.connected && /^[a-f0-9]{24}$/.test(win.modelId) && reviewStart.text!=="" && reviewEnd.text!==""; onClicked:{studio.submit("review_experts",JSON.stringify({model:win.modelId,start:reviewStart.text,end:reviewEnd.text}));win.go(5)} }
                             }
                         }
                         Head { text:"Modellar ro‘yxati"; font.pixelSize:18 }

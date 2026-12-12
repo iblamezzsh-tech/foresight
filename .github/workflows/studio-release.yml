@@ -40,8 +40,8 @@ jobs:
         run: |
           version=$(python -c 'from studio import VERSION; print(VERSION)')
           if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
-            if [ "$version" != "0.4.0" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-            if gh release view studio-v0.4.0 >/dev/null 2>&1; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if [ "$version" != "0.5.0" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if gh release view studio-v0.5.0 >/dev/null 2>&1; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
       - name: Verify exact tested main commit and retrieve candidate
@@ -49,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.validation_run }}
-          RELEASE_SEQUENCE: ${{ github.event_name == 'workflow_run' && '2' || inputs.sequence }}
+          RELEASE_SEQUENCE: ${{ github.event_name == 'workflow_run' && '3' || inputs.sequence }}
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
@@ -68,7 +68,7 @@ jobs:
         env:
           SIGNING_KEY_B64: ${{ secrets.STUDIO_SIGNING_KEY_B64 }}
           TRUST_KEY_HEX: ${{ vars.STUDIO_TRUST_KEY_HEX }}
-          RELEASE_SEQUENCE: ${{ github.event_name == 'workflow_run' && '2' || inputs.sequence }}
+          RELEASE_SEQUENCE: ${{ github.event_name == 'workflow_run' && '3' || inputs.sequence }}
         run: |
           set -euo pipefail
           umask 077

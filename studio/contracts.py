@@ -1,15 +1,17 @@
 """Versioned local contracts. No arbitrary executable, shell or CLI arguments."""
 from __future__ import annotations
-from datetime import date
+from datetime import date, datetime
 import json
 from pathlib import Path
 import re
+from .persistence import atomic_json
 import sys
 
 from . import PROTOCOL
 
 MAX_MESSAGE = 256 * 1024
-KINDS = {"demo", "market", "train", "forecast", "record", "settle", "autonomous"}
+RESEARCH_KINDS = {"warehouse_import","warehouse_market","warehouse_export","warehouse_health","warehouse_verify","warehouse_forecast","autonomous","compare","review_baselines","review_experts"}
+KINDS = {"demo", "market", "train", "forecast", "record", "settle"} | RESEARCH_KINDS
 MODEL = re.compile(r"[a-f0-9]{24}")
 SYMBOL = re.compile(r"[A-Z][A-Z0-9.=-]{0,15}")
 
@@ -56,13 +58,119 @@ def iso_day(value):
     return value
 
 
-def command(root, kind, args, directory):
+def dataset_name(value):
+    if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}",value):
+        raise ValueError("Invalid dataset identifier")
+    return value
+
+
+def model_id(value):
+    if not isinstance(value,str) or not MODEL.fullmatch(value):
+        raise ValueError("Invalid model ID")
+    return value
+
+
+def symbols_arg(value):
+    if not isinstance(value,list) or not 1<=len(value)<=30 or len(set(map(str,value)))!=len(value) or any(
+        not isinstance(s,str) or not SYMBOL.fullmatch(s) for s in value):
+        raise ValueError("Choose 1–30 distinct valid ticker symbols")
+    return value
+
+
+def cutoff_arg(value):
+    if not isinstance(value,str) or len(value)>40:
+        raise ValueError("Explicit ISO timestamp with timezone required")
+    stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("Explicit timezone required")
+    return value
+
+
+def managed_research(root,kind,args,directory,materialize=False):
+    """Only typed intents; no arbitrary user config, provider arguments or paths."""
+    fields={
+        "warehouse_import":{"dataset","kind","file"}, "warehouse_market":{"dataset","symbols","start","end"},
+        "warehouse_export":{"dataset","cutoff"}, "warehouse_health":set(), "warehouse_verify":set(),
+        "warehouse_forecast":{"dataset","events","model","cutoff"},
+        "autonomous":{"dataset","model","symbols","start","confirm","continual_research"},
+        "compare":{"champion","challenger","start","end"},
+        "review_baselines":{"model","start","end"}, "review_experts":{"model","start","end"}}
+    if set(args)-fields[kind]:
+        raise ValueError("Unexpected research job argument")
+    warehouse=root/"warehouse.sqlite"
+    registry=root/"models"
+    ledger=root/"ledger.sqlite"
+    # Database sidecars and report targets are managed paths as well.
+    for target in (warehouse,Path(str(warehouse)+"-wal"),Path(str(warehouse)+"-shm"),
+                   ledger,Path(str(ledger)+"-wal"),Path(str(ledger)+"-shm"),registry,directory):
+        if not target.resolve().is_relative_to(root):
+            raise ValueError("Managed research path outside workspace")
+    prefix=[interpreter(),"-u","-m","foresight"]
+    base=prefix+["data","--db",str(warehouse)]
+    if kind=="warehouse_import":
+        name=dataset_name(args.get("dataset"))
+        typ=args.get("kind")
+        if typ not in ("prices","events","vintages"):
+            raise ValueError("Invalid dataset kind")
+        return base+["import",name,"--kind",typ,"--provider","studio_user_csv","--file",input_file(root,args.get("file"))]
+    if kind=="warehouse_market":
+        name=dataset_name(args.get("dataset"))
+        start,end=iso_day(args.get("start")),iso_day(args.get("end"))
+        if start>=end:
+            raise ValueError("Start must precede end")
+        return base+["market",name,"--symbols",*symbols_arg(args.get("symbols")),"--start",start,"--end",end]
+    if kind in ("warehouse_health","warehouse_verify"):
+        return base+[kind.split("_")[1]]
+    if kind=="warehouse_export":
+        return base+["export",dataset_name(args.get("dataset")),"--cutoff",cutoff_arg(args.get("cutoff")),"--out",str(directory/"snapshot.csv")]
+    if kind=="warehouse_forecast":
+        events=args.get("events",[])
+        if not isinstance(events,list) or len(events)>10:
+            raise ValueError("Choose at most ten event datasets")
+        return base+["forecast","--registry",str(registry),"--model-id",model_id(args.get("model")),
+                     "--prices",dataset_name(args.get("dataset")),"--events",*map(dataset_name,events),
+                     "--cutoff",cutoff_arg(args.get("cutoff"))]
+    if kind=="autonomous":
+        if args.get("confirm") is not True:
+            raise ValueError("Explicit confirmation required for one autonomous research cycle")
+        name=dataset_name(args.get("dataset"))
+        cfg={"registry":str(registry),"ledger":str(ledger),"warehouse":str(warehouse),
+             "model_id":model_id(args.get("model")),"price_dataset":name,
+             "jobs":[{"dataset":name,"adapter":"market","args":{"symbols":symbols_arg(args.get("symbols")),
+                       "start":iso_day(args.get("start")),"end":"latest_completed"},"refresh_hours":0}],
+             "event_datasets":[],"max_age_hours":24,"continual_research":False}
+        if "continual_research" in args and type(args["continual_research"]) is not bool:
+            raise ValueError("Continual research must be a boolean")
+        if args.get("continual_research"):
+            cfg["continual_research"]={"output_dir":str(directory/"continual-research")}
+        config=directory/"autonomous.json"
+        if materialize:
+            atomic_json(config,cfg)
+        return prefix+["autonomous","--config",str(config),"--cycles","1"]
+    if not ledger.is_file():
+        raise ValueError("Existing prospective ledger required")
+    start,end=iso_day(args.get("start")),iso_day(args.get("end"))
+    if start<"2026-01-01" or start>end:
+        raise ValueError("Use an ordered prospective review window after the consumed 2025 benchmark")
+    if kind=="compare":
+        a,b=model_id(args.get("champion")),model_id(args.get("challenger"))
+        if a==b:
+            raise ValueError("Select two distinct models")
+        return prefix+["compare","--ledger",str(ledger),"--champion",a,"--challenger",b,"--start",start,"--end",end]
+    return prefix+[kind.replace("_","-"),"--registry",str(registry),"--ledger",str(ledger),
+                   "--model-id",model_id(args.get("model")),"--start",start,"--end",end]
+
+
+def command(root, kind, args, directory, *, materialize=False):
     """Compile a typed intent into the existing Foresight CLI."""
     if kind not in KINDS or not isinstance(args, dict):
         raise ValueError("Unknown job")
+    root = root.resolve()
+    if kind in RESEARCH_KINDS:
+        return managed_research(root,kind,args,directory,materialize)
     allowed = {"demo":set(), "market":{"symbols","start","end"},
                "train":{"prices","holdout_start"}, "forecast":{"prices","model"},
-               "record":{"prices","model","confirm"}, "settle":{"prices"}, "autonomous":{"config"}}[kind]
+               "record":{"prices","model","confirm"}, "settle":{"prices"}}[kind]
     if set(args)-allowed:
         raise ValueError("Unexpected job argument")
     root = root.resolve()
@@ -84,11 +192,6 @@ def command(root, kind, args, directory):
         if start>=end:
             raise ValueError("Start must precede end")
         return prefix+["market","--symbols",*symbols,"--start",start,"--end",end,"--out",str(directory/"prices.csv")]
-    if kind == "autonomous":
-        # The native config can contain paths/credentials and write contracts.
-        # Keep it out of this first managed desktop release; do not bypass its
-        # prospective ledger policy by interpreting arbitrary config here.
-        raise ValueError("Autonomous configuration is not enabled in managed Studio yet")
     prices=input_file(root,args.get("prices"))
     if kind == "train":
         cmd=prefix+["run","--prices",prices,"--registry",registry,"--horizon","3",

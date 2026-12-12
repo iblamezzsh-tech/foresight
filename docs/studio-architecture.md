@@ -162,3 +162,27 @@ contains the new candidate functionality. The package does not include
 historical model artifacts or user datasets. The installed engine version
 and GitHub main are different until a new validated signed release is
 published and applied.
+
+
+## Studio 0.5 managed research control plane
+
+Warehouse jobs use the native data CLI with a fixed workspace database:
+CSV prices/events/vintages import with user-supplied provenance, market
+collection, explicit cutoff export, health and verification, and observed
+snapshot inference. A single confirmed autonomous cycle builds its own
+restricted config from the selected model, dataset and ticker universe;
+the native clock, freshness, real-model and ledger validation remain
+authoritative. Outside-window and already-recorded receipts do not imply a
+new forecast; collection/cycle failures are visibly failed jobs. No arbitrary
+configs, background scheduler, automatic promotion, or credential
+entry is enabled. Experiment Lab delegates compare and baseline/expert
+reviews to the native CLI with explicitly chosen prospective dates after
+2025. Results remain available as job-local native JSON; the UI does not
+calculate or certify predictive skill. Full PIT/record-store configuration,
+provider-specific credential management and automatic scheduling are not
+included. No historical evaluation is rerun by CI tests.
+
+An optional explicitly selected continual-research mode routes the native
+checkpoint recovery output into the current job directory. No promotion or
+background scheduler is enabled; the existing ledger controls determine
+whether research is due and whether enough evidence exists.
