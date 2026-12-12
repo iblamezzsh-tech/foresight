@@ -38,7 +38,7 @@ def _setup(w):
 
 
 def _config(plan):
-    if not isinstance(plan,dict) or set(plan)-{"mapping","start","lookback_sessions","max_catchup_sessions"}:
+    if not isinstance(plan,dict) or set(plan)-{"mapping","start","end","start_by_ticker","lookback_sessions","max_catchup_sessions"}:
         raise ValueError("Invalid maintenance plan")
     mapping=plan.get("mapping")
     if not isinstance(mapping,dict) or not mapping or len(mapping)>100 or len(set(mapping.values()))!=len(mapping):
@@ -51,7 +51,27 @@ def _config(plan):
     limit=plan.get("max_catchup_sessions",30)
     if type(look) is not int or type(limit) is not int or not 1<=look<=20 or not 1<=limit<=MAX_CATCHUP:
         raise ValueError("Invalid catchup/lookback limits")
+    starts=plan.get("start_by_ticker",{})
+    if not isinstance(starts,dict) or set(starts)-set(mapping):
+        raise ValueError("Invalid per-ticker start declarations")
+    for value in starts.values():
+        if not isinstance(value,str) or date.fromisoformat(value).isoformat()!=value or value<start:
+            raise ValueError("Per-ticker start must be on or after plan start")
+    if "end" in plan:
+        end=date.fromisoformat(plan["end"]).isoformat()
+        if end<max([start,*starts.values()]):
+            raise ValueError("Plan end precedes an instrument start")
     return mapping,start,look,limit
+
+
+def _target(plan,latest):
+    end=plan.get("end",latest)
+    if end>latest:
+        raise ValueError("Plan end exceeds latest completed session")
+    days=sessions(plan["start"],end)
+    if not len(days):
+        raise ValueError("No completed sessions in plan")
+    return days[-1].date().isoformat()
 
 
 def _claim(w,job,config_sha,owner,force):
@@ -96,15 +116,18 @@ def _finish(w,job,owner,status,checkpoint=None,error=None,detail=None):
 def maintain(w,plan,*,force=False):
     mapping,start,look,limit=_config(plan)
     _setup(w)
-    end=latest_completed().date().isoformat()
-    available=[d.date().isoformat() for d in sessions(start,end)] if start<=end else []
-    if not available:
-        raise ValueError("No completed sessions in plan")
+    latest=latest_completed().date().isoformat()
+    end=_target(plan,latest)
+    all_sessions=[d.date().isoformat() for d in sessions(start,end)]
     results=[]
     import bisect
     for ticker,instrument in sorted(mapping.items()):
         job="market:"+instrument
-        config_sha=digest(canonical({"provider":PROVIDER,"ticker":ticker,"instrument":instrument,"start":start}).encode())
+        instrument_start=plan.get("start_by_ticker",{}).get(ticker,start)
+        available=all_sessions[bisect.bisect_left(all_sessions,instrument_start):]
+        if not available:
+            results.append({"job":job,"status":"failed","reason":"no_applicable_sessions"});continue
+        config_sha=digest(canonical({"provider":PROVIDER,"ticker":ticker,"instrument":instrument,"start":instrument_start}).encode())
         owner=uuid.uuid4().hex
         claimed=False
         try:
@@ -121,9 +144,10 @@ def maintain(w,plan,*,force=False):
             lo=max(0,min(next_idx,len(available)-1)-look)
             request_start,request_end=available[lo],available[hi]
             result=capture_market(w,{ticker:instrument},start=request_start,end=request_end)
-            _finish(w,job,owner,"success",checkpoint=request_end,detail={
+            advanced=max(request_end,checkpoint or request_end)
+            _finish(w,job,owner,"success",checkpoint=advanced,detail={
                 "start":request_start,"end":request_end,"snapshot":result["snapshot"],"added":result["added"]})
-            results.append({"job":job,"status":"success","checkpoint":request_end,"remaining_sessions":len(available)-hi-1,
+            results.append({"job":job,"status":"success","checkpoint":advanced,"remaining_sessions":len(available)-hi-1,
                             "added":result["added"],"snapshot":result["snapshot"]})
         except Exception as exc:
             if claimed:
@@ -132,14 +156,18 @@ def maintain(w,plan,*,force=False):
                 except RuntimeError:
                     pass
             results.append({"job":job,"status":"failed","reason":type(exc).__name__})
-    return {"latest_completed":end,"complete":all(x["status"] in {"success","up_to_date"} and not x.get("remaining_sessions",0) for x in results),
+    return {"latest_completed":latest,"target_session":end,"scope":"live" if end==latest else "historical","complete":all(x["status"] in {"success","up_to_date"} and not x.get("remaining_sessions",0) for x in results),
             "jobs":results}
 
 
 def monitor(w,plan=None):
     _setup(w)
     now=utc()
-    day=latest_completed().date().isoformat()
+    latest=latest_completed().date().isoformat()
+    day=latest
+    if plan is not None:
+        mapping,*_=_config(plan)
+        day=_target(plan,latest)
     RecordStore(w)
     with closing(w.connect()) as db:
         db.execute("BEGIN")
@@ -151,7 +179,10 @@ def monitor(w,plan=None):
             FROM data_records GROUP BY provider,kind ORDER BY provider,kind""")]
         alerts=[]
         for s in states:
-            if s["checkpoint"]!=day:alerts.append({"job":s["job"],"reason":"checkpoint_lag"})
+            if plan is not None and s["job"] not in {"market:"+i for i in mapping.values()}:
+                s.pop("owner",None)
+                continue
+            if not s["checkpoint"] or s["checkpoint"]<day:alerts.append({"job":s["job"],"reason":"checkpoint_lag"})
             if s["failures"]:alerts.append({"job":s["job"],"reason":"collection_failures","count":s["failures"]})
             if s["owner"] and s["lease_until"]<=now:alerts.append({"job":s["job"],"reason":"expired_lease"})
             s.pop("owner",None)
@@ -163,13 +194,14 @@ def monitor(w,plan=None):
                 if job not in known:alerts.append({"job":job,"reason":"job_not_started"})
                 # A null revision supersedes its earlier non-null value.
                 latest=db.execute("""SELECT effective_on,value FROM data_records WHERE provider=?
-                    AND instrument_id=? AND kind='price' AND metric='close'
-                    ORDER BY effective_on DESC,revision DESC LIMIT 1""",(PROVIDER,instrument)).fetchone()
+                    AND instrument_id=? AND kind='price' AND metric='close' AND effective_on<=?
+                    ORDER BY effective_on DESC,revision DESC LIMIT 1""",(PROVIDER,instrument,day)).fetchone()
                 actual=latest["effective_on"] if latest is not None and latest["value"] is not None else None
                 if actual!=day:alerts.append({"job":job,"reason":"missing_latest_close","latest":actual})
         else:
             alerts.append({"reason":"no_expected_universe_supplied"})
-        return {"at":now,"latest_completed":day,"healthy":not alerts,"alerts":alerts,"jobs":states,
+        return {"at":now,"latest_completed":latest,"target_session":day,"scope":"live" if day==latest else "historical",
+                "healthy":not alerts,"live_ready":day==latest and not alerts,"alerts":alerts,"jobs":states,
                 "records":counts,"recent_runs":recent,"source_certification":"not_independently_verified"}
 
 
