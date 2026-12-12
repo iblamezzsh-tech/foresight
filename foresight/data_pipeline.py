@@ -51,8 +51,8 @@ def sync(w,jobs,force=False):
         name=j["dataset"]
         try:
             adapter=j["adapter"]
-            blocked=("FRED_API_KEY" if adapter=="alfred" and not os.environ.get("FRED_API_KEY","").strip() else
-                     "SEC_USER_AGENT" if adapter in {"sec","filings"} and "@" not in os.environ.get("SEC_USER_AGENT","") else None)
+            blocked=("FRED_API_KEY" if ADAPTERS[adapter][1]=="ALFRED" and not os.environ.get("FRED_API_KEY","").strip() else
+                     "SEC_USER_AGENT" if ADAPTERS[adapter][1] in {"SEC","SEC-filings"} and "@" not in os.environ.get("SEC_USER_AGENT","") else None)
             if blocked:
                 w.failure(name,ADAPTERS[adapter][1],"missing_configuration:"+blocked)
                 results.append({"dataset":name,"status":"blocked","required_env":blocked})
