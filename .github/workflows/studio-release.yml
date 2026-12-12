@@ -1,5 +1,9 @@
 name: Studio signed release
 on:
+  workflow_run:
+    workflows: ["Studio validation"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       validation_run:
@@ -18,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha))
     environment: studio-release
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -29,11 +33,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Verify exact tested main commit and retrieve candidate
+      - name: Check explicit automatic release target
+        id: target
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.validation_run }}
-          RELEASE_SEQUENCE: ${{ inputs.sequence }}
+        run: |
+          version=$(python -c 'from studio import VERSION; print(VERSION)')
+          if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
+            if [ "$version" != "0.4.0" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if gh release view studio-v0.4.0 >/dev/null 2>&1; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - name: Verify exact tested main commit and retrieve candidate
+        if: steps.target.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.validation_run }}
+          RELEASE_SEQUENCE: ${{ github.event_name == 'workflow_run' && '2' || inputs.sequence }}
         run: |
           set -euo pipefail
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
@@ -45,12 +61,14 @@ jobs:
           gh run download "$RUN_ID" --name "ForesightStudio-windows-candidate-$VERSION" --dir dist
           test -f "dist/ForesightStudio-$VERSION.exe"
           echo "STUDIO_VERSION=$VERSION" >> "$GITHUB_ENV"
-      - run: python -m pip install cryptography==44.0.3
+      - if: steps.target.outputs.publish == 'true'
+        run: python -m pip install cryptography==44.0.3
       - name: Sign candidate using protected release environment
+        if: steps.target.outputs.publish == 'true'
         env:
           SIGNING_KEY_B64: ${{ secrets.STUDIO_SIGNING_KEY_B64 }}
           TRUST_KEY_HEX: ${{ vars.STUDIO_TRUST_KEY_HEX }}
-          RELEASE_SEQUENCE: ${{ inputs.sequence }}
+          RELEASE_SEQUENCE: ${{ github.event_name == 'workflow_run' && '2' || inputs.sequence }}
         run: |
           set -euo pipefail
           umask 077
@@ -60,6 +78,7 @@ jobs:
           python distribution/sign_release.py --key "$KEY" --sequence "$RELEASE_SEQUENCE" --version "$STUDIO_VERSION" --installer "dist/ForesightStudio-$STUDIO_VERSION.exe"
           python -c 'import os; from pathlib import Path; assert Path("dist/release-trust.pub").read_bytes().hex()==os.environ["TRUST_KEY_HEX"].lower()'
       - name: Publish version tag and signed assets
+        if: steps.target.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

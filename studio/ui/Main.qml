@@ -12,20 +12,24 @@ ApplicationWindow {
     title: "Foresight Studio"
     font.family: "Segoe UI"
     font.pixelSize: 13
-    Material.theme: Material.Dark
-    Material.accent: "#61DCC3"
-    color: "#0B1018"
+    Material.theme: win.darkMode ? Material.Dark : Material.Light
+    Material.accent: win.accent
+    color: win.bg
 
-    readonly property color bg: "#0B1018"
-    readonly property color side: "#101722"
-    readonly property color surface: "#131C29"
-    readonly property color raised: "#1A2534"
-    readonly property color line: "#2A3749"
-    readonly property color ink: "#EAF1FA"
-    readonly property color muted: "#A0AEC0"
-    readonly property color accent: "#61DCC3"
-    readonly property color amber: "#F1BB75"
-    readonly property color danger: "#F18C99"
+    property bool darkMode: false
+    property bool showTechnical: false
+    property bool showAdvanced: false
+    property bool showUpdateSettings: false
+    readonly property color bg: darkMode ? "#101820" : "#F5F6F8"
+    readonly property color side: darkMode ? "#17212C" : "#FFFFFF"
+    readonly property color surface: darkMode ? "#1C2833" : "#FFFFFF"
+    readonly property color raised: darkMode ? "#263443" : "#F1F4F7"
+    readonly property color line: darkMode ? "#394855" : "#DDE3E9"
+    readonly property color ink: darkMode ? "#EEF4F8" : "#182B3B"
+    readonly property color muted: darkMode ? "#A7B6C6" : "#516477"
+    readonly property color accent: darkMode ? "#83D6C9" : "#176C61"
+    readonly property color amber: darkMode ? "#F1BB75" : "#92540D"
+    readonly property color danger: darkMode ? "#F18C99" : "#AC3045"
     property int page: 0
     property bool allowClose: false
     property bool compact: width < 1120
@@ -39,24 +43,24 @@ ApplicationWindow {
     property string jobFilter: "All"
     property var chosenJob: null
     readonly property var sections: [
-        {name:"Overview", sub:"Research workspace", icon:"01", group:"WORKSPACE"},
-        {name:"Prediction", sub:"Probability & inference", icon:"02", group:"WORKSPACE"},
-        {name:"Training Lab", sub:"Three-session research", icon:"03", group:"WORKSPACE"},
-        {name:"Data Intelligence", sub:"Dataset collection", icon:"04", group:"WORKSPACE"},
-        {name:"Research & Models", sub:"Registry & evidence", icon:"05", group:"WORKSPACE"},
-        {name:"Operations", sub:"Queue & diagnostics", icon:"06", group:"SYSTEM"},
-        {name:"Software Updates", sub:"Release management", icon:"07", group:"SYSTEM"}
+        {name:"Bosh sahifa", sub:"Ishni boshlash", icon:"01", group:"ISH JOYI"},
+        {name:"Bashorat", sub:"Natijalarni ko‘rish", icon:"02", group:"ISH JOYI"},
+        {name:"Model o‘rgatish", sub:"Model yaratish", icon:"03", group:"ISH JOYI"},
+        {name:"Ma’lumot yig‘ish", sub:"Bozor narxlari", icon:"04", group:"ISH JOYI"},
+        {name:"Modellar", sub:"Saqlangan modellar", icon:"05", group:"ISH JOYI"},
+        {name:"Jarayonlar", sub:"Ishlar va holati", icon:"06", group:"SOZLAMALAR"},
+        {name:"Yangilanishlar", sub:"Dastur versiyasi", icon:"07", group:"SOZLAMALAR"}
     ]
     function value(v) { return v === undefined || v === null || v === "" ? "—" : String(v) }
     function percent(v) { return typeof v === "number" && isFinite(v) ? (v*100).toFixed(1)+"%" : "—" }
     function gb(v) { return typeof v === "number" ? (v/1073741824).toFixed(1)+" GB" : "—" }
     function friendly(v) {
-        var names = {not_reported:"Not reported", reported:"Reported", available:"Available",
-            empty:"Empty", unavailable:"Unavailable", error:"Error", partial:"Partial",
-            not_configured:"Not configured", model_required:"Model required", model_mismatch:"Model mismatch",
-            current:"Current", matured:"Matured", not_yet_matured:"Not yet matured",
-            queued:"Queued", running:"Running", completed:"Completed", failed:"Failed",
-            interrupted:"Interrupted", cancelled:"Cancelled", pass:"Pass", fail:"Fail", unknown:"Unknown"}
+        var names = {demo:"Sinov ma’lumoti",market:"Ma’lumot yuklash",train:"Model o‘rgatish",forecast:"Bashorat",staged:"Yangilanish tayyor",checking:"Tekshirilmoqda",unconfigured:"Sozlanmagan",blocked:"Yangilanish bloklangan",not_reported:"Hali ma’lumot yo‘q", reported:"Ma’lumot bor", available:"Mavjud",
+            empty:"Bo‘sh", unavailable:"Mavjud emas", error:"Xato", partial:"Qisman",
+            not_configured:"Sozlanmagan", model_required:"Model kerak", model_mismatch:"Model mos emas",
+            current:"Eng yangi", matured:"Muddat tugagan", not_yet_matured:"Muddat tugamagan",
+            queued:"Navbatda", running:"Bajarilmoqda", completed:"Tayyor", failed:"Xato",
+            interrupted:"To‘xtagan", cancelled:"Bekor qilingan", pass:"O‘tdi", fail:"O‘tmadi", unknown:"Noma’lum"}
         return names[v] || value(v).replace(/_/g," ")
     }
     function tone(v) {
@@ -64,6 +68,21 @@ ApplicationWindow {
         if (["failed","error","fail","interrupted","model_mismatch"].indexOf(v)>=0) return danger
         if (["queued","running","partial","unavailable","matured"].indexOf(v)>=0) return amber
         return muted
+    }
+    function nextStep() {
+        if (!(snap.forecasts||[]).length && datasets().length===0 && !dataPath) return 0
+        if (!(snap.models||[]).length) return 1
+        if (!(snap.forecasts||[]).length) return 2
+        return 3
+    }
+    function stepPage() { return [3,2,1,1][nextStep()] }
+    function moduleName(n) {
+        var m={"Data Intelligence":"Ma’lumotlar","Information Intelligence":"Yangilik va axborot","World-State & Feature Intelligence":"Bozor holati va omillar","Prediction Core":"Bashorat tizimi","Research & Validation":"Tadqiqot va sinov","Learning & Memory":"O‘rganish va xotira","report":"Bashorat hisoboti","registry":"Modellar ro‘yxati","ledger":"Natijalar tarixi"}
+        return m[n] || n
+    }
+    function updateMessage() {
+        var m={current:"Sizda eng yangi versiya o‘rnatilgan.",checking:"Yangi versiya qidirilmoqda…",staged:"Yangilanish tekshirildi. Ishlar tugagach o‘rnatilishi mumkin.",unconfigured:"Yangilanish kanalini bir marta sozlash kerak.",unavailable:"Hozir imzolangan yangilanish topilmadi.",blocked:"Oldingi yangilanish ishga tushmadi. Yangi versiya chiqishini kuting.",error:"Yangilanishni tekshirib bo‘lmadi. Batafsil ma’lumotni pastdan ko‘ring."}
+        return m[studio.update.status] || "Yangilanish holati hali ma’lum emas."
     }
     function count(state) { return jobs.filter(function(j){return j.state===state}).length }
     function go(n) { page=n }
@@ -94,11 +113,11 @@ ApplicationWindow {
     Shortcut { sequence:"Ctrl+7"; onActivated:win.go(6) }
 
     component Caption: Label {
-        color: win.muted; font.pixelSize: 11; wrapMode: Text.Wrap
+        color: win.muted; font.pixelSize: 14; wrapMode: Text.Wrap
         Layout.fillWidth: true
     }
     component Body: Label {
-        color: win.ink; font.pixelSize: 13; wrapMode: Text.Wrap
+        color: win.ink; font.pixelSize: 14; wrapMode: Text.Wrap
         Layout.fillWidth: true
     }
     component Head: Label {
@@ -107,31 +126,31 @@ ApplicationWindow {
     }
     component Eyebrow: Label {
         color: win.muted; font.pixelSize: 10; font.weight: Font.DemiBold
-        font.letterSpacing: 1.1; Layout.fillWidth: true
+        font.letterSpacing: 0.4; Layout.fillWidth: true
     }
     component Rule: Rectangle { color: win.line; Layout.fillWidth: true; implicitHeight: 1 }
     component Panel: Rectangle {
-        color: win.surface; border.color: win.line; border.width: 1; radius: 9
+        color: win.surface; border.color: win.line; border.width: 1; radius: 14
         Layout.fillWidth: true
     }
     component StudioButton: Button {
         id: btn
         property bool primary: false
         hoverEnabled: true
-        implicitHeight: 36
+        implicitHeight: 42
         leftPadding: 14; rightPadding: 14
         font.pixelSize: 12; font.weight: Font.DemiBold
         contentItem: Label {
             text: btn.text; font: btn.font
-            color: !btn.enabled ? win.muted : btn.primary ? "#09231E" : win.ink
+            color: !btn.enabled ? win.muted : btn.primary ? (win.darkMode?"#09231E":"#FFFFFF") : win.ink
             horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
         background: Rectangle {
-            radius: 6
+            radius: 9
             color: !btn.enabled ? win.raised : btn.primary ?
-                (btn.down?"#3EB7A1":btn.hovered?"#85ECD7":win.accent) :
-                (btn.down?"#26374A":btn.hovered?"#223044":win.raised)
+                (btn.down?(win.darkMode?"#68B6A9":"#12584E"):btn.hovered?(win.darkMode?"#A1E5DA":"#217D70"):win.accent) :
+                (btn.down?win.line:btn.hovered?win.bg:win.raised)
             border.color: btn.activeFocus ? win.accent : (btn.primary && btn.enabled ? win.accent : win.line)
             border.width: btn.activeFocus ? 2 : 1
         }
@@ -144,7 +163,7 @@ ApplicationWindow {
         selectByMouse: true; font.pixelSize: 13
         leftPadding: 12; rightPadding: 12
         background: Rectangle {
-            color: win.bg; radius: 6; border.color: fld.activeFocus ? win.accent : win.line
+            color: win.bg; radius: 9; border.color: fld.activeFocus ? win.accent : win.line
             border.width: fld.activeFocus ? 2 : 1
         }
     }
@@ -153,8 +172,8 @@ ApplicationWindow {
         property string code: ""
         property string label: win.friendly(code)
         property color tint: win.tone(code)
-        implicitHeight: 24; implicitWidth: statusText.implicitWidth+26
-        radius: 4; color: win.bg; border.color: win.line
+        implicitHeight: 28; implicitWidth: statusText.implicitWidth+26
+        radius: 12; color: win.bg; border.color: win.line
         Row {
             anchors.centerIn: parent; spacing: 6
             Rectangle { width: 6; height: 6; radius: 3; color: status.tint; anchors.verticalCenter: parent.verticalCenter }
@@ -167,7 +186,7 @@ ApplicationWindow {
         property string number: "—"
         property string detail: ""
         property color tint: win.ink
-        implicitHeight: 112
+        implicitHeight: 116
         Layout.minimumWidth: 120
         ColumnLayout {
             anchors.fill: parent; anchors.margins: 14; spacing: 7
@@ -179,7 +198,7 @@ ApplicationWindow {
     }
     component Empty: Panel {
         id: empty
-        property string heading: "Nothing to display yet"
+        property string heading: "Hali ma’lumot yo‘q"
         property string message: ""
         property string actionText: ""
         signal activated()
@@ -204,31 +223,33 @@ ApplicationWindow {
     component DataPicker: ColumnLayout {
         id: picker
         spacing: 6
-        property string heading: "Price dataset"
+        property string heading: "1. Narx ma’lumotini tanlang"
         Eyebrow { text: picker.heading.toUpperCase() }
         ComboBox {
             id: datasetBox
             Layout.fillWidth: true; implicitHeight: 38
-            model: win.datasets().map(function(j){return (j.kind==="demo"?"Synthetic demo · ":"Market data · ")+j.id.slice(0,8)})
+            model: win.datasets().map(function(j){return (j.kind==="demo"?"Sinov ma’lumoti · ":"Bozor ma’lumoti · ")+j.id.slice(0,8)})
             currentIndex: -1
-            displayText: count ? "Choose a completed dataset…" : "No completed datasets"
+            displayText: win.dataPath ? "Tanlangan: "+win.dataPath.split("/").slice(-2).join("/") : count ? "Tayyor ma’lumotni tanlang…" : "Hali tayyor ma’lumot yo‘q"
             enabled: count>0
             onActivated: function(index) { win.dataPath=win.jobPath(win.datasets()[index]) }
         }
         Field {
+            visible:win.showAdvanced
             objectName: "datasetPath"
-            placeholderText: "Or enter a workspace-relative CSV path"
+            placeholderText: "CSV fayl manzili"
             text: win.dataPath
             onTextEdited: win.dataPath=text
             Accessible.name: "Workspace-relative price dataset path"
         }
-        Caption { text: "Only trusted CSV files inside this workspace are accepted." }
+        StudioButton { text:win.showAdvanced?"Fayl manzilini yashirish":"Fayl manzilini qo‘lda kiritish"; onClicked:win.showAdvanced=!win.showAdvanced }
+        Caption { visible:win.showAdvanced; text: "Faqat ish papkangiz ichidagi ishonchli CSV fayllar ishlatiladi." }
     }
 
     RowLayout {
         anchors.fill: parent; spacing: 0
         Rectangle {
-            Layout.fillHeight: true; Layout.preferredWidth: win.compact?202:228
+            Layout.fillHeight: true; Layout.preferredWidth: win.compact?202:240
             color: win.side
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: 15; spacing: 5
@@ -271,10 +292,10 @@ ApplicationWindow {
                             contentItem: RowLayout {
                                 spacing: 9
                                 Label { text:modelData.icon; color:win.page===index?win.accent:win.muted; font.pixelSize:10; font.weight:Font.DemiBold }
-                                Label { text:modelData.name; color:win.page===index?win.ink:win.muted; font.pixelSize:12; Layout.fillWidth:true; elide:Text.ElideRight }
+                                Label { text:modelData.name; color:win.page===index?win.ink:win.muted; font.pixelSize:14; Layout.fillWidth:true; elide:Text.ElideRight }
                             }
                             background: Rectangle {
-                                radius:6; color:win.page===index?"#1B3435":nav.hovered?win.raised:"transparent"
+                                radius:6; color:win.page===index?(win.darkMode?"#27453F":"#E3F1EC"):nav.hovered?win.raised:"transparent"
                                 border.color:nav.activeFocus?win.accent:"transparent"
                                 Rectangle { visible:win.page===index; width:3; height:parent.height-12; radius:2; color:win.accent; anchors.left:parent.left; anchors.verticalCenter:parent.verticalCenter }
                             }
@@ -285,9 +306,9 @@ ApplicationWindow {
                 }
                 Item { Layout.fillHeight:true }
                 Rule {}
-                StateChip { code:studio.connected?"available":"unavailable"; label:studio.connected?"Local runtime":"Disconnected" }
-                Caption { text:"Local workspace  /  v"+studio.version }
-                Caption { text:"Research only · No trading"; Layout.bottomMargin:4 }
+                StateChip { code:studio.connected?"available":"unavailable"; label:studio.connected?"Tizim ulangan":"Ulanmagan" }
+                Caption { text:"Lokal dastur · v"+studio.version }
+                Caption { text:"Tadqiqot uchun · Savdo qilmaydi"; Layout.bottomMargin:4 }
             }
         }
         Rectangle { Layout.fillHeight:true; implicitWidth:1; color:win.line }
@@ -302,8 +323,9 @@ ApplicationWindow {
                         Eyebrow { text:win.sections[win.page].group+"  /  "+win.sections[win.page].name.toUpperCase() }
                         Label { text:win.sections[win.page].sub; color:win.ink; font.pixelSize:15; font.weight:Font.DemiBold }
                     }
-                    StateChip { code:win.run.active?"running":studio.connected?"available":"unavailable"; label:win.run.active?"Job running":studio.connected?"Runtime ready":"Runtime offline" }
-                    StudioButton { text:"Workspace"; onClicked:studio.open_workspace() }
+                    StateChip { code:win.run.active?"running":studio.connected?"available":"unavailable"; label:win.run.active?"Ish bajarilmoqda":studio.connected?"Tizim tayyor":"Tizim ulanmagan" }
+                    StudioButton { text:win.darkMode?"Yorug‘":"Qorong‘i"; onClicked:win.darkMode=!win.darkMode }
+                    StudioButton { text:"Ish papkasi"; onClicked:studio.open_workspace() }
                 }
             }
             Rule {}
@@ -317,87 +339,111 @@ ApplicationWindow {
                     objectName:"overviewPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        RowLayout {
-                            Layout.fillWidth:true
+                        Panel {
+                            color:win.darkMode?"#213B36":"#E7F1EB"
+                            border.color:win.darkMode?"#36554B":"#C9DED3"
+                            implicitHeight:welcome.implicitHeight+40
                             ColumnLayout {
-                                Layout.fillWidth:true; spacing:4
-                                Head { text:"Research command center"; font.pixelSize:25 }
-                                Caption { text:"Live local runtime · Recorded scientific evidence, never simulated." }
+                                id:welcome
+                                anchors.fill:parent; anchors.margins:20; spacing:9
+                                Eyebrow { text:"FORESIGHT  /  SHAXSIY TADQIQOT" }
+                                Head { text:"Bugun nima qilamiz?"; font.pixelSize:30 }
+                                Body { text:["Avval bozor narxlarini yuklab oling. Foresight ularni model o‘rgatish uchun ishlatadi.","Ma’lumot tayyor. Endi modelni o‘rgating.","Model mavjud. Endi kelgusi 3 savdo kuni uchun bashorat oling.","Bashorat mavjud. Natijalarni ko‘ring yoki yangi ma’lumot bilan davom eting."][win.nextStep()] }
+                                StudioButton { primary:true; text:["Ma’lumot yig‘ish","Model o‘rgatish","Bashorat olish","Natijalarni ko‘rish"][win.nextStep()]; onClicked:win.go(win.stepPage()) }
                             }
-                            StudioButton { primary:true; text:"New dataset"; onClicked:win.go(3) }
                         }
+                        Head { text:"3 oddiy qadam"; font.pixelSize:20 }
                         GridLayout {
-                            Layout.fillWidth:true; columns:win.compact?2:4; columnSpacing:10; rowSpacing:10
-                            Metric { label:"FORECAST ORIGIN"; number:win.value(win.snap.origin); detail:win.snap.target_status?win.friendly(win.snap.target_status):"No report yet" }
-                            Metric { label:"FORECAST COVERAGE"; number:win.value(win.snap.forecast_count); detail:"Abstentions: "+win.value(win.snap.abstentions) }
-                            Metric { label:"JOBS IN VIEW"; number:String(win.count("queued")+win.count("running")); detail:win.run.active?"Execution in progress":"Queue ready"; tint:win.run.active?win.amber:win.ink }
-                            Metric { label:"AVAILABLE RAM"; number:win.gb(win.resources.ram_available); detail:"System total "+win.gb(win.resources.ram_total); tint:win.resources.ram_available!==undefined && win.resources.ram_available<2147483648?win.amber:win.ink }
+                            Layout.fillWidth:true; columns:win.compact?1:3; columnSpacing:12; rowSpacing:12
+                            Repeater {
+                                model:[{n:"01",title:"Ma’lumot yig‘ish",desc:"Aksiya narxlarini yuklang.",page:3,done:win.datasets().length>0},
+                                       {n:"02",title:"Model o‘rgatish",desc:"Tizim narx tarixini o‘rganadi.",page:2,done:(win.snap.models||[]).length>0},
+                                       {n:"03",title:"Bashorat olish",desc:"Ko‘tarilish ehtimolini ko‘ring.",page:1,done:(win.snap.forecasts||[]).length>0}]
+                                delegate:Panel {
+                                    required property var modelData
+                                    implicitHeight:stepCol.implicitHeight+32
+                                    ColumnLayout {
+                                        id:stepCol; anchors.fill:parent; anchors.margins:16; spacing:8
+                                        RowLayout {
+                                            Label { text:modelData.n; color:win.accent; font.pixelSize:20; font.weight:Font.DemiBold }
+                                            Item { Layout.fillWidth:true }
+                                            StateChip { code:modelData.done?"completed":"unknown"; label:modelData.done?"Tayyor":"Boshlash" }
+                                        }
+                                        Head { text:modelData.title; font.pixelSize:18 }
+                                        Caption { text:modelData.desc }
+                                        StudioButton { text:"Ochish"; onClicked:win.go(modelData.page) }
+                                    }
+                                }
+                            }
                         }
-                        Empty {
-                            visible:!win.snap.origin
-                            heading:"Start your first research workflow"
-                            message:"1. Collect market data or create a synthetic demo.  2. Train a model from the completed dataset.  3. Run a forecast and inspect its evidence."
-                            actionText:"Open Data Intelligence"
-                            onActivated:win.go(3)
+                        Head { text:"Hozirgi holat"; font.pixelSize:20 }
+                        GridLayout {
+                            Layout.fillWidth:true; columns:2; columnSpacing:12; rowSpacing:12
+                            Metric { label:"Oxirgi bashorat"; number:win.value(win.snap.origin); detail:win.snap.origin?"Bashorat qilingan sana":"Hali natija yo‘q" }
+                            Metric { label:"Natijalar soni"; number:win.value(win.snap.forecast_count); detail:"Hisoblanmagan: "+win.value(win.snap.abstentions) }
+                            Metric { label:"Faol ishlar"; number:String(win.count("queued")+win.count("running")); detail:win.run.active?"Ish bajarilmoqda":"Navbat bo‘sh" }
+                            Metric { label:"Bo‘sh xotira"; number:win.gb(win.resources.ram_available); detail:"Jami: "+win.gb(win.resources.ram_total); tint:win.resources.ram_available!==undefined && win.resources.ram_available<2147483648?win.amber:win.ink }
                         }
                         Panel {
                             visible:!!win.run.waiting || (win.resources.ram_available!==undefined && win.resources.ram_available<2147483648)
                             implicitHeight:memoryContent.implicitHeight+28
                             ColumnLayout {
                                 id:memoryContent; anchors.fill:parent; anchors.margins:14; spacing:5
-                                Label { text:"RESOURCE ADVISORY"; color:win.amber; font.pixelSize:11; font.weight:Font.DemiBold }
-                                Body { text:win.run.waiting || "Less than 2 GB of available RAM. Training may wait until more memory is available." }
-                                Caption { text:"Close unused applications if a queued job cannot start. The runtime will not bypass admission limits." }
+                                Label { text:"XOTIRA KAM"; color:win.amber; font.pixelSize:11; font.weight:Font.DemiBold }
+                                Body { text:win.run.waiting || "Model o‘rgatish uchun kamida 2 GB bo‘sh xotira kerak." }
+                                Caption { text:"Keraksiz dasturlarni yoping. Xotira yetguncha yangi ish boshlanmaydi." }
                             }
                         }
+                        StudioButton { text:win.showTechnical?"Texnik tafsilotlarni yopish":"Texnik tafsilotlarni ko‘rish"; onClicked:win.showTechnical=!win.showTechnical }
                         GridLayout {
+                            visible:win.showTechnical
                             Layout.fillWidth:true; columns:win.compact?1:2; columnSpacing:12; rowSpacing:12
                             Panel {
                                 implicitHeight:evidenceColumn.implicitHeight+32
                                 ColumnLayout {
                                     id:evidenceColumn; anchors.fill:parent; anchors.margins:16; spacing:9
-                                    Head { text:"Intelligence evidence"; font.pixelSize:17 }
-                                    Caption { text:"Report coverage, not a model quality score." }
+                                    Head { text:"Tizim bo‘limlari"; font.pixelSize:17 }
+                                    Caption { text:"Qaysi bo‘limlardan ma’lumot kelganini ko‘rsatadi, sifat bahosi emas." }
                                     Repeater {
                                         model:win.snap.modules||[]
                                         delegate:RowLayout {
                                             required property var modelData
                                             Layout.fillWidth:true
-                                            Body { text:modelData.name; Layout.fillWidth:true }
+                                            Body { text:win.moduleName(modelData.name); Layout.fillWidth:true }
                                             StateChip { code:modelData.status }
                                         }
                                     }
-                                    Caption { visible:!(win.snap.modules||[]).length; text:"Waiting for the first monitoring snapshot." }
+                                    Caption { visible:!(win.snap.modules||[]).length; text:"Tizim holati olinmoqda…" }
                                 }
                             }
                             Panel {
                                 implicitHeight:systemColumn.implicitHeight+32
                                 ColumnLayout {
                                     id:systemColumn; anchors.fill:parent; anchors.margins:16; spacing:10
-                                    Head { text:"Source health"; font.pixelSize:17 }
-                                    Caption { text:"Independent artifact availability." }
+                                    Head { text:"Manbalar holati"; font.pixelSize:17 }
+                                    Caption { text:"Kerakli fayllar va natijalar mavjudligi." }
                                     Repeater {
                                         model:win.snap.sources||[]
                                         delegate:RowLayout {
                                             required property var modelData
                                             Layout.fillWidth:true
-                                            Body { text:modelData.name.charAt(0).toUpperCase()+modelData.name.slice(1) }
+                                            Body { text:win.moduleName(modelData.name) }
                                             StateChip { code:modelData.status }
                                         }
                                     }
                                     Rule {}
-                                    Eyebrow { text:"ACTIVE OPERATION" }
-                                    Body { text:win.activeJob()?win.friendly(win.activeJob().kind)+" · "+win.activeJob().id.slice(0,8):"No active job" }
-                                    StudioButton { text:"View operations"; onClicked:win.go(5) }
+                                    Eyebrow { text:"HOZIRGI ISH" }
+                                    Body { text:win.activeJob()?win.friendly(win.activeJob().kind)+" · "+win.activeJob().id.slice(0,8):"Hozir ish bajarilmayapti" }
+                                    StudioButton { text:"Jarayonlarni ko‘rish"; onClicked:win.go(5) }
                                 }
                             }
                         }
                         Panel {
-                            visible:(win.snap.alerts||[]).length>0
+                            visible:win.showTechnical && (win.snap.alerts||[]).length>0
                             implicitHeight:alertsColumn.implicitHeight+28
                             ColumnLayout {
                                 id:alertsColumn; anchors.fill:parent; anchors.margins:14; spacing:7
-                                Eyebrow { text:"MONITORING NOTES" }
+                                Eyebrow { text:"TIZIM XABARLARI" }
                                 Repeater {
                                     model:win.snap.alerts||[]
                                     delegate:Caption { required property string modelData; text:"• "+modelData }
@@ -411,38 +457,39 @@ ApplicationWindow {
                     objectName:"predictionPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        Head { text:"Prediction center"; font.pixelSize:25 }
-                        Caption { text:"Native inference from a trusted registered model. No prospective ledger writes." }
+                        Head { text:"Bashorat olish"; font.pixelSize:25 }
+                        Caption { text:"Saqlangan model va narx ma’lumotlari asosida kelgusi 3 savdo kuni uchun ehtimoliy natija oling. Bu amal kelajak natijalari tarixiga yozmaydi." }
                         Panel {
                             implicitHeight:predictForm.implicitHeight+32
                             ColumnLayout {
                                 id:predictForm; anchors.fill:parent; anchors.margins:16; spacing:10
-                                Head { text:"Configure forecast"; font.pixelSize:17 }
+                                Head { text:"Bashoratni boshlash"; font.pixelSize:17 }
                                 DataPicker {}
-                                Eyebrow { text:"MODEL" }
+                                Eyebrow { text:"2. Modelni tanlang" }
+                                Caption { text:"Model — avvalgi ma’lumotlardan o‘rgangan bashorat dasturi." }
                                 ComboBox {
                                     Layout.fillWidth:true; implicitHeight:38
-                                    model:(win.snap.models||[]).map(function(m){return m.model_id})
+                                    model:(win.snap.models||[]).map(function(m,i){return "Model "+(i+1)+" · "+m.model_id.slice(0,8)})
                                     currentIndex:-1
-                                    displayText:count?"Select registered model…":"No registered models"
+                                    displayText:win.modelId?"Tanlangan model: "+win.modelId.slice(0,8):count?"Saqlangan modelni tanlang…":"Hali model yo‘q"
                                     enabled:count>0
                                     onActivated:function(index){win.modelId=(win.snap.models||[])[index].model_id}
                                 }
-                                Field { text:win.modelId; placeholderText:"24-character model ID"; onTextEdited:win.modelId=text; Accessible.name:"Model ID" }
+                                Field { visible:win.showAdvanced; text:win.modelId; placeholderText:"Model ID (24 belgi)"; onTextEdited:win.modelId=text; Accessible.name:"Model ID" }
                                 RowLayout {
-                                    StudioButton { text:"Queue forecast"; primary:true; enabled:studio.connected && win.dataPath.trim()!=="" && /^[a-f0-9]{24}$/.test(win.modelId); onClicked:studio.submit("forecast",JSON.stringify({prices:win.dataPath,model:win.modelId})) }
-                                    StudioButton { text:"Browse models"; onClicked:win.go(4) }
+                                    StudioButton { text:"Bashoratni boshlash"; primary:true; enabled:studio.connected && win.dataPath.trim()!=="" && /^[a-f0-9]{24}$/.test(win.modelId); onClicked:studio.submit("forecast",JSON.stringify({prices:win.dataPath,model:win.modelId})) }
+                                    StudioButton { text:"Modellarni ko‘rish"; onClicked:win.go(4) }
                                     Item { Layout.fillWidth:true }
                                 }
                             }
                         }
                         RowLayout {
-                            Head { text:"Recorded probabilities"; font.pixelSize:18 }
-                            StateChip { code:win.snap.target_status||""; label:win.snap.target_status?win.friendly(win.snap.target_status):"No report" }
+                            Head { text:"Bashorat natijalari"; font.pixelSize:18 }
+                            StateChip { code:win.snap.target_status||""; label:win.snap.target_status?win.friendly(win.snap.target_status):"Natija yo‘q" }
                         }
-                        Caption { text:"Origin "+win.value(win.snap.origin)+" · Displaying up to 100 native forecast rows; probability of upward move is not a trading instruction." }
-                        Field { placeholderText:"Filter by ticker…"; text:win.forecastFilter; onTextEdited:win.forecastFilter=text; Accessible.name:"Filter forecasts" }
-                        Empty { visible:win.filteredForecasts().length===0; heading:win.snap.origin?"No matching rows":"No forecast report"; message:win.snap.origin?"Change the ticker filter.":"Train or select a model and run a forecast to populate this panel." }
+                        Caption { text:"Bashorat sanasi: "+win.value(win.snap.origin)+" · Eng ko‘pi 100 ta natija. Ko‘tarilish ehtimoli savdo tavsiyasi emas." }
+                        Field { placeholderText:"Aksiya nomi bo‘yicha qidirish…"; text:win.forecastFilter; onTextEdited:win.forecastFilter=text; Accessible.name:"Filter forecasts" }
+                        Empty { visible:win.filteredForecasts().length===0; heading:win.snap.origin?"Mos natija topilmadi":"Hali bashorat olinmagan"; message:win.snap.origin?"Qidiruv matnini o‘zgartiring.":"Ma’lumot va modelni tanlab, bashoratni boshlang." }
                         Panel {
                             visible:win.filteredForecasts().length>0
                             implicitHeight:48+Math.min(10,win.filteredForecasts().length)*52
@@ -450,9 +497,9 @@ ApplicationWindow {
                                 anchors.fill:parent; anchors.margins:12; spacing:6
                                 RowLayout {
                                     Layout.fillWidth:true
-                                    Eyebrow { text:"TICKER / TARGET"; Layout.preferredWidth:150 }
-                                    Eyebrow { text:"P(UP)"; Layout.preferredWidth:160 }
-                                    Eyebrow { text:"STATUS"; Layout.preferredWidth:100 }
+                                    Eyebrow { text:"AKSIYA / SANA"; Layout.preferredWidth:150 }
+                                    Eyebrow { text:"KO‘TARILISH EHTIMOLI"; Layout.preferredWidth:160 }
+                                    Eyebrow { text:"HOLATI"; Layout.preferredWidth:100 }
                                 }
                                 Rule {}
                                 ListView {
@@ -491,29 +538,30 @@ ApplicationWindow {
                     objectName:"trainingPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        Head { text:"Training lab"; font.pixelSize:25 }
-                        Caption { text:"Native three-session research pipeline · Model promotion remains manual." }
+                        Head { text:"Model o‘rgatish"; font.pixelSize:25 }
+                        Caption { text:"Tizim narx tarixidan qonuniyatlarni o‘rganadi. Model avtomatik tanlanmaydi." }
                         RowLayout {
-                            Metric { label:"HORIZON"; number:"3 sessions"; detail:"Existing engine policy" }
-                            Metric { label:"AVAILABLE RAM"; number:win.gb(win.resources.ram_available); detail:"2 GB admission threshold for training" }
-                            Metric { label:"TRAINING JOBS"; number:String(win.jobs.filter(function(j){return j.kind==="train" && (j.state==="queued"||j.state==="running")}).length); detail:"One native worker at a time" }
+                            Metric { label:"BASHORAT MUDDATI"; number:"3 savdo kuni"; detail:"Joriy model qoidasi" }
+                            Metric { label:"BO‘SH XOTIRA"; number:win.gb(win.resources.ram_available); detail:"O‘rgatish uchun kamida 2 GB bo‘sh xotira" }
+                            Metric { label:"O‘RGATISH ISHLARI"; number:String(win.jobs.filter(function(j){return j.kind==="train" && (j.state==="queued"||j.state==="running")}).length); detail:"Bir vaqtda bitta ish" }
                         }
                         Panel {
                             implicitHeight:trainingForm.implicitHeight+32
                             ColumnLayout {
                                 id:trainingForm; anchors.fill:parent; anchors.margins:16; spacing:11
-                                Head { text:"New training job"; font.pixelSize:17 }
+                                Head { text:"Yangi model yaratish"; font.pixelSize:17 }
                                 DataPicker {}
-                                Eyebrow { text:"HOLDOUT START (OPTIONAL)" }
-                                Field { id:holdout; placeholderText:"YYYY-MM-DD"; Accessible.name:"Optional holdout start" }
-                                Caption { text:"The engine validates the holdout and tracks experimental history. A successful fit is not proof of predictive edge." }
+                                StudioButton { text:win.showAdvanced?"Qo‘shimcha sozlamalarni yopish":"Qo‘shimcha sozlamalar"; onClicked:win.showAdvanced=!win.showAdvanced }
+                                Eyebrow { visible:win.showAdvanced; text:"SINOV BOSHLANADIGAN SANA (IXTIYORIY)" }
+                                Field { visible:win.showAdvanced; id:holdout; placeholderText:"YYYY-MM-DD"; Accessible.name:"Optional holdout start" }
+                                Caption { visible:win.showAdvanced; text:"Bu sanadan keyingi ma’lumotlar modelni tekshirish uchun ajratiladi. Model o‘rgatilgani aniq bashoratni kafolatlamaydi." }
                                 RowLayout {
-                                    StudioButton { primary:true; text:"Queue training"; enabled:studio.connected && win.dataPath.trim()!=="" && (!holdout.text||/^\d{4}-\d{2}-\d{2}$/.test(holdout.text)); onClicked:studio.submit("train",JSON.stringify({prices:win.dataPath,holdout_start:holdout.text})) }
-                                    StudioButton { text:"View job queue"; onClicked:win.go(5) }
+                                    StudioButton { primary:true; text:"Model o‘rgatishni boshlash"; enabled:studio.connected && win.dataPath.trim()!=="" && (!holdout.text||/^\d{4}-\d{2}-\d{2}$/.test(holdout.text)); onClicked:studio.submit("train",JSON.stringify({prices:win.dataPath,holdout_start:holdout.text})) }
+                                    StudioButton { text:"Jarayonlarni ko‘rish"; onClicked:win.go(5) }
                                 }
                             }
                         }
-                        Empty { visible:!!win.run.waiting; heading:"Waiting for resources"; message:win.run.waiting||""; actionText:"View operations"; onActivated:win.go(5) }
+                        Empty { visible:!!win.run.waiting; heading:"Xotira yoki joy kutilmoqda"; message:win.run.waiting||""; actionText:"Jarayonlarni ko‘rish"; onActivated:win.go(5) }
                     }
                 }
 
@@ -521,25 +569,25 @@ ApplicationWindow {
                     objectName:"dataPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        Head { text:"Data intelligence"; font.pixelSize:25 }
-                        Caption { text:"Collect native market datasets or use a clearly labeled synthetic dataset for smoke testing." }
+                        Head { text:"Ma’lumot yig‘ish"; font.pixelSize:25 }
+                        Caption { text:"Haqiqiy bozor narxlarini yuklang yoki faqat sinov uchun sun’iy ma’lumot yarating." }
                         Panel {
                             implicitHeight:marketForm.implicitHeight+32
                             ColumnLayout {
                                 id:marketForm; anchors.fill:parent; anchors.margins:16; spacing:10
-                                Head { text:"Market collection"; font.pixelSize:17 }
-                                Eyebrow { text:"TICKERS (SPACE SEPARATED)" }
+                                Head { text:"Bozor narxlarini yuklash"; font.pixelSize:17 }
+                                Eyebrow { text:"AKSIYA BELGILARI (BO‘SH JOY BILAN AJRATING)" }
                                 Field { id:symbols; placeholderText:"AAPL MSFT NVDA"; Accessible.name:"Ticker symbols" }
                                 RowLayout {
-                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"START DATE" } Field { id:startDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"Start date" } }
-                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"END DATE" } Field { id:endDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"End date" } }
+                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"BOSHLANISH SANASI" } Field { id:startDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"Start date" } }
+                                    ColumnLayout { Layout.fillWidth:true; Eyebrow { text:"TUGASH SANASI" } Field { id:endDate; placeholderText:"YYYY-MM-DD"; Accessible.name:"End date" } }
                                 }
                                 StudioButton {
-                                    primary:true; text:"Queue data collection"
+                                    primary:true; text:"Ma’lumotni yuklash"
                                     enabled:studio.connected && symbols.text.trim()!=="" && /^\d{4}-\d{2}-\d{2}$/.test(startDate.text) && /^\d{4}-\d{2}-\d{2}$/.test(endDate.text) && startDate.text<endDate.text
                                     onClicked:studio.submit("market",JSON.stringify({symbols:symbols.text.trim().toUpperCase().split(/\s+/),start:startDate.text,end:endDate.text}))
                                 }
-                                Caption { text:"Dates and symbols are validated by the native runtime. Provider coverage and data rights are not certified." }
+                                Caption { text:"Sanalar va aksiya belgilari tekshiriladi. Manba barcha aksiyalarni qamrab olishi kafolatlanmaydi." }
                             }
                         }
                         Panel {
@@ -548,14 +596,14 @@ ApplicationWindow {
                                 id:demoContent; anchors.fill:parent; anchors.margins:15
                                 ColumnLayout {
                                     Layout.fillWidth:true; spacing:5
-                                    Head { text:"Synthetic demo"; font.pixelSize:16 }
-                                    Caption { text:"Generate test prices without a market download. Not real market evidence." }
+                                    Head { text:"Sinov ma’lumoti"; font.pixelSize:16 }
+                                    Caption { text:"Sun’iy narxlar yaratadi. Haqiqiy bozor ma’lumoti emas." }
                                 }
-                                StudioButton { text:"Create demo"; enabled:studio.connected; onClicked:studio.submit("demo","{}") }
+                                StudioButton { text:"Sinov ma’lumoti yaratish"; enabled:studio.connected; onClicked:studio.submit("demo","{}") }
                             }
                         }
-                        Head { text:"Completed datasets"; font.pixelSize:18 }
-                        Empty { visible:win.datasets().length===0; heading:"No completed data jobs"; message:"Run market collection or a synthetic demo, then use the resulting dataset directly in Training Lab or Prediction." }
+                        Head { text:"Tayyor ma’lumotlar"; font.pixelSize:18 }
+                        Empty { visible:win.datasets().length===0; heading:"Hali tayyor ma’lumot yo‘q"; message:"Avval ma’lumot yuklang yoki sinov ma’lumoti yarating. So‘ng uni model o‘rgatishda ishlating." }
                         Repeater {
                             model:win.datasets()
                             delegate:Panel {
@@ -564,14 +612,14 @@ ApplicationWindow {
                                 ColumnLayout {
                                     anchors.fill:parent; anchors.margins:12; spacing:7
                                     RowLayout {
-                                        Body { text:(modelData.kind==="demo"?"Synthetic dataset":"Market dataset")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
+                                        Body { text:(modelData.kind==="demo"?"Sun’iy ma’lumot":"Bozor ma’lumoti")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
                                         StateChip { code:"completed" }
                                     }
                                     RowLayout {
                                         Caption { text:win.jobPath(modelData); elide:Text.ElideMiddle; maximumLineCount:1 }
-                                        StudioButton { text:"Train"; onClicked:win.useData(win.jobPath(modelData),2) }
-                                        StudioButton { text:"Predict"; onClicked:win.useData(win.jobPath(modelData),1) }
-                                        StudioButton { text:"Copy path"; onClicked:studio.copy_text(win.jobPath(modelData)) }
+                                        StudioButton { text:"O‘rgatish"; onClicked:win.useData(win.jobPath(modelData),2) }
+                                        StudioButton { text:"Bashorat"; onClicked:win.useData(win.jobPath(modelData),1) }
+                                        StudioButton { text:"Manzilni nusxalash"; onClicked:studio.copy_text(win.jobPath(modelData)) }
                                     }
                                 }
                             }
@@ -583,15 +631,15 @@ ApplicationWindow {
                     objectName:"researchPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        Head { text:"Research & models"; font.pixelSize:25 }
-                        Caption { text:"Registry metadata and prospective outcomes. Evidence claims are not independently verified by this screen." }
+                        Head { text:"Saqlangan modellar"; font.pixelSize:25 }
+                        Caption { text:"Modellar va ularning qayd etilgan natijalari. Bu ekran natijalarning mustaqil tekshirilganini kafolatlamaydi." }
                         RowLayout {
-                            Metric { label:"MODELS IN VIEW"; number:win.value((win.snap.models||[]).length); detail:"Bounded registry view" }
-                            Metric { label:"SETTLED OUTCOMES"; number:win.value(win.snap.ledger?win.snap.ledger.settled:null); detail:"Selected model only" }
-                            Metric { label:"BRIER SCORE"; number:win.snap.ledger && typeof win.snap.ledger.brier==="number"?win.snap.ledger.brier.toFixed(4):"—"; detail:"Descriptive, not validated edge" }
+                            Metric { label:"MODELLAR SONI"; number:win.value((win.snap.models||[]).length); detail:"Ko‘rsatilgan modellar" }
+                            Metric { label:"TEKSHIRILGAN NATIJALAR"; number:win.value(win.snap.ledger?win.snap.ledger.settled:null); detail:"Faqat tanlangan model" }
+                            Metric { label:"BRIER XATOLIK BAHOSI"; number:win.snap.ledger && typeof win.snap.ledger.brier==="number"?win.snap.ledger.brier.toFixed(4):"—"; detail:"Kamroq qiymat yaxshiroq; foyda kafolati emas" }
                         }
-                        Head { text:"Model registry"; font.pixelSize:18 }
-                        Empty { visible:!(win.snap.models||[]).length; heading:"No registered models"; message:"Train the native model before choosing it for inference."; actionText:"Open Training Lab"; onActivated:win.go(2) }
+                        Head { text:"Modellar ro‘yxati"; font.pixelSize:18 }
+                        Empty { visible:!(win.snap.models||[]).length; heading:"Hali model yo‘q"; message:"Avval yangi model o‘rgating."; actionText:"Model o‘rgatish"; onActivated:win.go(2) }
                         Panel {
                             visible:(win.snap.models||[]).length>0
                             implicitHeight:Math.min(9,(win.snap.models||[]).length)*66+24
@@ -607,10 +655,10 @@ ApplicationWindow {
                                         ColumnLayout {
                                             Layout.fillWidth:true
                                             Body { text:modelData.model_id; font.weight:Font.DemiBold; elide:Text.ElideMiddle; maximumLineCount:1 }
-                                            Caption { text:"Version "+win.value(modelData.version)+" · "+win.value(modelData.horizon)+" sessions · Historical evidence: "+win.value(modelData.historical_evidence) }
+                                            Caption { text:"Versiya: "+win.value(modelData.version)+" · "+win.value(modelData.horizon)+" savdo kuni · Tarixiy dalil: "+win.value(modelData.historical_evidence) }
                                         }
-                                        StudioButton { text:"Copy ID"; onClicked:studio.copy_text(modelData.model_id) }
-                                        StudioButton { primary:true; text:"Use model"; onClicked:win.useModel(modelData.model_id) }
+                                        StudioButton { text:"ID nusxalash"; onClicked:studio.copy_text(modelData.model_id) }
+                                        StudioButton { primary:true; text:"Modelni tanlash"; onClicked:win.useModel(modelData.model_id) }
                                     }
                                 }
                             }
@@ -622,20 +670,20 @@ ApplicationWindow {
                     objectName:"operationsPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        Head { text:"Operations"; font.pixelSize:25 }
-                        Caption { text:"Durable job queue and monitoring incidents · Latest 60 job records." }
+                        Head { text:"Jarayonlar"; font.pixelSize:25 }
+                        Caption { text:"Yuklash, o‘rgatish va bashorat ishlarining oxirgi 60 ta yozuvi." }
                         RowLayout {
-                            Metric { label:"QUEUED"; number:String(win.count("queued")); detail:"Waiting for admission" }
-                            Metric { label:"RUNNING"; number:String(win.count("running")); detail:"Native worker"; tint:win.amber }
-                            Metric { label:"COMPLETED"; number:String(win.count("completed")); detail:"In current view" }
-                            Metric { label:"FAILED / INTERRUPTED"; number:String(win.count("failed")+win.count("interrupted")); detail:"Review before retrying"; tint:win.count("failed")+win.count("interrupted")?win.danger:win.ink }
+                            Metric { label:"NAVBATDA"; number:String(win.count("queued")); detail:"Boshlanishini kutmoqda" }
+                            Metric { label:"BAJARILMOQDA"; number:String(win.count("running")); detail:"Hozir ishlayotgan"; tint:win.amber }
+                            Metric { label:"TUGAGAN"; number:String(win.count("completed")); detail:"Ko‘rsatilgan ishlar" }
+                            Metric { label:"MUAMMOLI"; number:String(win.count("failed")+win.count("interrupted")); detail:"Qayta boshlashdan oldin tekshiring"; tint:win.count("failed")+win.count("interrupted")?win.danger:win.ink }
                         }
-                        Empty { visible:!!win.run.waiting; heading:"Resource admission"; message:win.run.waiting||"" }
+                        Empty { visible:!!win.run.waiting; heading:"Xotira yoki disk joyi"; message:win.run.waiting||"" }
                         RowLayout {
-                            Head { text:"Execution history"; font.pixelSize:18 }
-                            ComboBox { model:["All","Queued","Running","Completed","Failed","Interrupted","Cancelled"]; onActivated:function(index){win.jobFilter=textAt(index)}; implicitWidth:145 }
+                            Head { text:"Ishlar tarixi"; font.pixelSize:18 }
+                            ComboBox { model:[{name:"Hammasi",code:"All"},{name:"Navbatda",code:"Queued"},{name:"Bajarilmoqda",code:"Running"},{name:"Tugagan",code:"Completed"},{name:"Xato",code:"Failed"},{name:"To‘xtagan",code:"Interrupted"},{name:"Bekor qilingan",code:"Cancelled"}]; textRole:"name"; valueRole:"code"; onActivated:function(index){win.jobFilter=currentValue}; implicitWidth:170 }
                         }
-                        Empty { visible:!win.filteredJobs().length; heading:"No jobs in this view"; message:"Submit a dataset, training or prediction job, or change the filter." }
+                        Empty { visible:!win.filteredJobs().length; heading:"Hozircha ish yo‘q"; message:"Yangi ish boshlang yoki filtrni o‘zgartiring." }
                         Panel {
                             visible:win.filteredJobs().length>0
                             implicitHeight:Math.min(7,win.filteredJobs().length)*67+24
@@ -654,14 +702,14 @@ ApplicationWindow {
                                             Caption { text:modelData.detail||modelData.created; maximumLineCount:1; elide:Text.ElideRight }
                                         }
                                         StateChip { code:modelData.state }
-                                        StudioButton { text:"Details"; onClicked:{win.chosenJob=modelData; jobDialog.open()} }
-                                        StudioButton { text:"Cancel"; visible:modelData.state==="queued"; onClicked:studio.cancel(modelData.id) }
+                                        StudioButton { text:"Tafsilotlar"; onClicked:{win.chosenJob=modelData; jobDialog.open()} }
+                                        StudioButton { text:"Bekor qilish"; visible:modelData.state==="queued"; onClicked:studio.cancel(modelData.id) }
                                     }
                                 }
                             }
                         }
-                        Head { text:"Monitoring incidents"; font.pixelSize:18 }
-                        Empty { visible:!(win.snap.incidents||[]).length; heading:"No open incidents reported"; message:"This is the most recent monitoring view, not a guarantee that every subsystem is healthy." }
+                        Head { text:"Tizimdagi muammolar"; font.pixelSize:18 }
+                        Empty { visible:!(win.snap.incidents||[]).length; heading:"Ochiq muammo qayd etilmagan"; message:"So‘nggi tekshiruv natijasi. Barcha tizimlar xatosiz ishlayotganiga kafolat emas." }
                         Repeater {
                             model:win.snap.incidents||[]
                             delegate:Panel {
@@ -669,8 +717,8 @@ ApplicationWindow {
                                 implicitHeight:70
                                 RowLayout {
                                     anchors.fill:parent; anchors.margins:12
-                                    ColumnLayout { Layout.fillWidth:true; Body { text:modelData.key } Caption { text:"Opened "+win.value(modelData.opened_at) } }
-                                    StateChip { code:"fail"; label:String(modelData.occurrences)+" occurrences" }
+                                    ColumnLayout { Layout.fillWidth:true; Body { text:modelData.key } Caption { text:"Aniqlangan: "+win.value(modelData.opened_at) } }
+                                    StateChip { code:"fail"; label:String(modelData.occurrences)+" marta" }
                                 }
                             }
                         }
@@ -681,8 +729,8 @@ ApplicationWindow {
                     objectName:"updatesPage"
                     ColumnLayout {
                         width:parent.width; spacing:15
-                        Head { text:"Software updates"; font.pixelSize:25 }
-                        Caption { text:"Signed releases · Isolated installation · Startup health verification" }
+                        Head { text:"Yangilanishlar"; font.pixelSize:25 }
+                        Caption { text:"Yangi versiya xavfsiz tekshiriladi va eski versiya saqlanadi." }
                         Panel {
                             implicitHeight:releaseContent.implicitHeight+32
                             ColumnLayout {
@@ -690,42 +738,45 @@ ApplicationWindow {
                                 RowLayout {
                                     ColumnLayout {
                                         Layout.fillWidth:true
-                                        Eyebrow { text:"INSTALLED VERSION" }
+                                        Eyebrow { text:"O‘RNATILGAN VERSIYA" }
                                         Label { text:"Studio "+studio.version; color:win.ink; font.pixelSize:26; font.weight:Font.DemiBold }
                                     }
                                     StateChip { code:studio.update.status||""; label:win.friendly(studio.update.status) }
                                 }
                                 Rule {}
-                                Body { text:studio.update.message||"No update information" }
-                                StudioButton { primary:true; text:studio.update.status==="checking"?"Checking…":"Check for updates"; enabled:studio.update.status!=="checking"; onClicked:studio.check_update() }
-                                Caption { text:"The configured channel is checked hourly. Installation waits for an idle workspace and restarts through the recovery launcher." }
-                                CheckBox { text:"Automatically install verified updates when idle"; checked:studio.autoApply; enabled:studio.managed; onToggled:studio.set_auto_apply(checked) }
-                                StudioButton { text:"Install verified update & restart"; primary:true; enabled:studio.updateReady; onClicked:studio.apply_update() }
-                                Caption { visible:!studio.managed; text:"Launch from the installed Studio shortcut to enable update activation." }
+                                Body { text:win.updateMessage() }
+                                StudioButton { primary:true; text:studio.update.status==="checking"?"Tekshirilmoqda…":"Yangilanishni tekshirish"; enabled:studio.update.status!=="checking"; onClicked:studio.check_update() }
+                                Caption { text:"Dastur har soatda tekshiradi. Yangilanish faol ishlar tugagach o‘rnatiladi." }
+                                CheckBox { text:"Avtomatik yangilanish"; checked:studio.autoApply; enabled:studio.managed; onToggled:studio.set_auto_apply(checked) }
+                                StudioButton { text:"Yangilash va qayta ochish"; primary:true; enabled:studio.updateReady; onClicked:studio.apply_update() }
+                                Caption { visible:!studio.managed; text:"Yangilash uchun dasturni odatiy yorliq orqali oching." }
                                 Rule {}
-                                Eyebrow { text:"PRIVATE RELEASE ACCESS" }
-                                Field { id:trustKey; placeholderText:"Trusted Ed25519 public key (64 hex characters)"; Accessible.name:"Trusted release public key" }
-                                Field { id:releaseToken; placeholderText:"GitHub read-only release token"; echoMode:TextInput.Password; Accessible.name:"GitHub release token" }
+                                StudioButton { text:win.showUpdateSettings?"Texnik sozlamalarni yopish":"Xavfsizlik va texnik sozlamalar"; onClicked:win.showUpdateSettings=!win.showUpdateSettings }
+                                Caption { visible:win.showUpdateSettings; text:studio.update.message||"" }
+                                Eyebrow { visible:win.showUpdateSettings; text:"XAVFSIZLIK SOZLAMALARI" }
+                                Field { visible:win.showUpdateSettings; id:trustKey; placeholderText:"Tasdiqlangan ochiq imzolash kaliti (64 belgi)"; Accessible.name:"Trusted release public key" }
+                                Field { visible:win.showUpdateSettings; id:releaseToken; placeholderText:"GitHub faqat o‘qish tokeni"; echoMode:TextInput.Password; Accessible.name:"GitHub release token" }
                                 RowLayout {
-                                    StudioButton { text:"Save release settings"; onClicked:{studio.configure_update(trustKey.text,releaseToken.text); releaseToken.clear(); trustKey.clear()} }
-                                    StudioButton { text:"Remove saved token"; onClicked:studio.clear_token() }
+                                    visible:win.showUpdateSettings
+                                    StudioButton { text:"Sozlamalarni saqlash"; onClicked:{studio.configure_update(trustKey.text,releaseToken.text); releaseToken.clear(); trustKey.clear()} }
+                                    StudioButton { text:"Tokenni o‘chirish"; onClicked:studio.clear_token() }
                                 }
-                                Caption { text:"Use a public key verified independently of the release. The token is encrypted with Windows per-user DPAPI; never paste it into chat." }
+                                Caption { visible:win.showUpdateSettings; text:"Kalitni ishonchli manbadan oling. Token Windows orqali shifrlanadi; uni chatga yubormang." }
                             }
                         }
                         Panel {
                             implicitHeight:workspaceContent.implicitHeight+32
                             ColumnLayout {
                                 id:workspaceContent; anchors.fill:parent; anchors.margins:16; spacing:10
-                                Head { text:"Workspace & trust"; font.pixelSize:17 }
-                                Caption { text:"LOCAL WORKSPACE" }
+                                Head { text:"Ish papkasi"; font.pixelSize:17 }
+                                Caption { text:"MA’LUMOTLAR SAQLANADIGAN JOY" }
                                 Body { text:studio.workspacePath }
                                 RowLayout {
-                                    StudioButton { text:"Open folder"; onClicked:studio.open_workspace() }
-                                    StudioButton { text:"Copy path"; onClicked:studio.copy_text(studio.workspacePath) }
+                                    StudioButton { text:"Papkani ochish"; onClicked:studio.open_workspace() }
+                                    StudioButton { text:"Manzilni nusxalash"; onClicked:studio.copy_text(studio.workspacePath) }
                                 }
                                 Rule {}
-                                Caption { text:"Trust root: updates/release-trust.pub next to the workspace. Models and research data are stored separately from the installed application. Back up before switching runtimes." }
+                                Caption { text:"Modellar va ma’lumotlar dasturdan alohida saqlanadi. Muhim ma’lumotlaringizni zaxiralang. Imzo kaliti: updates/release-trust.pub." }
                             }
                         }
                     }
@@ -738,27 +789,27 @@ ApplicationWindow {
                     anchors.fill:parent; anchors.leftMargin:18; anchors.rightMargin:18; spacing:10
                     Rectangle { width:6; height:6; radius:3; color:studio.connected?win.accent:win.amber }
                     Label { text:studio.notice; color:win.muted; font.pixelSize:11; Layout.fillWidth:true; elide:Text.ElideRight }
-                    Label { text:win.snap.generated_at?"Snapshot "+String(win.snap.generated_at).slice(11,19)+" UTC":"Awaiting snapshot"; color:win.muted; font.pixelSize:11 }
+                    Label { text:win.snap.generated_at?"Oxirgi tekshiruv: "+String(win.snap.generated_at).slice(11,19)+" UTC":"Tizim holati olinmoqda"; color:win.muted; font.pixelSize:11 }
                 }
             }
         }
     }
     Dialog {
         id:jobDialog
-        title:"Job details"; modal:true; width:Math.min(540,win.width-60)
+        title:"Ish tafsilotlari"; modal:true; width:Math.min(540,win.width-60)
         anchors.centerIn:parent
         standardButtons:Dialog.Close
         ColumnLayout {
             width:parent.width; spacing:10
-            Eyebrow { text:"JOB ID" }
+            Eyebrow { text:"ISH ID" }
             Body { text:win.chosenJob?win.chosenJob.id:"—" }
             StateChip { code:win.chosenJob?win.chosenJob.state:"" }
             Body { text:win.chosenJob?win.value(win.chosenJob.detail):"—" }
-            Caption { text:"Created "+(win.chosenJob?win.value(win.chosenJob.created):"—") }
-            Caption { text:"Native logs are stored in the job directory. A completed job is not proof of predictive skill." }
+            Caption { text:"Yaratilgan: "+(win.chosenJob?win.value(win.chosenJob.created):"—") }
+            Caption { text:"Texnik yozuvlar ish papkasida saqlanadi. Ish tugagani bashorat sifatini kafolatlamaydi." }
             RowLayout {
-                StudioButton { text:"Copy ID"; enabled:!!win.chosenJob; onClicked:studio.copy_text(win.chosenJob.id) }
-                StudioButton { text:"Open job folder"; enabled:!!win.chosenJob && win.chosenJob.state!=="queued"; onClicked:studio.open_job(win.chosenJob.id) }
+                StudioButton { text:"ID nusxalash"; enabled:!!win.chosenJob; onClicked:studio.copy_text(win.chosenJob.id) }
+                StudioButton { text:"Ish papkasini ochish"; enabled:!!win.chosenJob && win.chosenJob.state!=="queued"; onClicked:studio.open_job(win.chosenJob.id) }
             }
         }
     }
