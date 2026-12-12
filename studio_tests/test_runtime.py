@@ -236,6 +236,8 @@ class RuntimeTests(unittest.TestCase):
             jobs.finish(job,"completed","native receipt")
             return directory,json.loads((directory/"result.json").read_text())
         execute("warehouse_import",{"dataset":"fixture","kind":"prices","file":"source.csv"})
+        _,verified=execute("warehouse_verify",{})
+        self.assertEqual(verified["integrity"],"ok")
         _,health=execute("warehouse_health",{})
         self.assertEqual(health["snapshot_count"],1)
         self.assertEqual(health["integrity"],"ok")

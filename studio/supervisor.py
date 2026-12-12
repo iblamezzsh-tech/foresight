@@ -138,14 +138,25 @@ def publish(root,kind,directory):
             report=_report(result)
             report["studio_provenance"]={"job_id":directory.name,"operation":kind,"source":"native_engine"}
             atomic_json(root/"reports/latest.json",report)
-        if kind=="warehouse_export" and not (directory/"snapshot.csv").is_file():
-            raise ValueError("Native snapshot export missing")
-        if kind=="warehouse_verify" and result.get("ok") is False:
-            raise ValueError("Native warehouse verification failed; see result.json")
+        if kind=="warehouse_export":
+            if not (directory/"snapshot.csv").is_file() or not (directory/"snapshot.csv.manifest.json").is_file():
+                raise ValueError("Native snapshot export or manifest missing")
+            if result.get("kind") not in ("prices","events","vintages"):
+                raise ValueError("Native snapshot kind missing")
+            return "Warehouse "+result["kind"]+" snapshot; "+str(result.get("dataset",""))[:64]
+        if kind=="warehouse_verify":
+            if result.get("integrity")!="ok":
+                raise ValueError("Native warehouse verification failed; see result.json")
+            return "Warehouse verified: "+str(result.get("snapshots","unknown"))+" snapshots; "+str(result.get("payloads","unknown"))+" payloads"
         if kind=="warehouse_health":
             return "Warehouse: "+str(result.get("snapshot_count","unknown"))+" snapshots; integrity "+str(result.get("integrity","unknown"))[:80]
         if kind=="compare":
-            return "Native comparison: passed="+str(result.get("passed"))+"; rows="+str(result.get("rows","unknown"))+"; "+str(result.get("reason","see result.json"))[:100]
+            detail="Native comparison: passed="+str(result.get("passed"))+"; rows="+str(result.get("rows","unknown"))
+            for key,label in (("champion_metrics","Reference"),("challenger_metrics","Candidate")):
+                metrics=result.get(key)
+                if isinstance(metrics,dict) and type(metrics.get("brier")) in (float,int):
+                    detail+="; "+label+" Brier="+format(metrics["brier"],".6f")
+            return detail+"; "+str(result.get("reason","see result.json"))[:100]
         return "Native result.json available"
     if kind not in ("train","forecast","record"):
         if kind in ("demo","market") and not (directory/"prices.csv").is_file():

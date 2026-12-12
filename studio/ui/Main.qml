@@ -91,8 +91,8 @@ ApplicationWindow {
     function go(n) { page=n }
     function useData(path,n) { dataPath=path; go(n) }
     function useModel(id) { modelId=id; go(1) }
-    function jobPath(j) { return "jobs/"+j.id+"/prices.csv" }
-    function datasets() { return jobs.filter(function(j){return j.state==="completed" && (j.kind==="demo" || j.kind==="market")}) }
+    function jobPath(j) { return "jobs/"+j.id+(j.kind==="warehouse_export"?"/snapshot.csv":"/prices.csv") }
+    function datasets() { return jobs.filter(function(j){return j.state==="completed" && (j.kind==="demo" || j.kind==="market" || (j.kind==="warehouse_export" && String(j.detail||"").indexOf("Warehouse prices snapshot;")===0))}) }
     function activeJob() { return jobs.find(function(j){return j.id===run.active}) }
     function filteredForecasts() {
         var needle=forecastFilter.trim().toUpperCase()
@@ -673,7 +673,7 @@ ApplicationWindow {
                                 ColumnLayout {
                                     anchors.fill:parent; anchors.margins:12; spacing:7
                                     RowLayout {
-                                        Body { text:(modelData.kind==="demo"?"Sun’iy ma’lumot":"Bozor ma’lumoti")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
+                                        Body { text:(modelData.kind==="demo"?"Sun’iy ma’lumot":modelData.kind==="warehouse_export"?"Warehouse snapshot":"Bozor ma’lumoti")+" · "+modelData.id.slice(0,8); font.weight:Font.DemiBold }
                                         StateChip { code:"completed" }
                                     }
                                     RowLayout {
