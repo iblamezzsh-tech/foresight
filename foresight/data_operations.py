@@ -201,8 +201,8 @@ def monitor(w,plan=None):
         else:
             alerts.append({"reason":"no_expected_universe_supplied"})
         return {"at":now,"latest_completed":latest,"target_session":day,"scope":"live" if day==latest else "historical",
-                "healthy":not alerts,"live_ready":day==latest and not alerts,"alerts":alerts,"jobs":states,
-                "records":counts,"recent_runs":recent,"source_certification":"not_independently_verified"}
+                "healthy":not alerts,"source_certification":"not_independently_verified","alerts":alerts,"jobs":states,
+                "records":counts,"recent_runs":recent}
 
 
 def run_cycles(w,plan,*,cycles=1,interval_seconds=300,force=False):
