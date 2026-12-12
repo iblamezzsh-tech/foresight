@@ -23,32 +23,37 @@ from .resources import admission,measure,worker_env
 def project_forecast(row, model_id):
     """Bounded, provenance-preserving projection; never recompute weights."""
     result={k:row.get(k) for k in ("symbol","target_session","p_up","expected_return","status")}
-    result["abstention_reasons"]=[r[:100] for r in row.get("abstention_reasons",[])[:20]
-                                  if isinstance(r,str)]
+    reasons=row.get("abstention_reasons")
+    result["abstention_reasons"]=[r[:80] for r in reasons[:8] if isinstance(r,str)] if isinstance(reasons,list) else []
+    result["abstention_reasons_truncated"]=isinstance(reasons,list) and len(reasons)>8
     roles=row.get("contribution_roles")
-    known=("reference","neural_world","factor","deep","transfer","information_v2",
-           "event","earnings","filing","headline")
+    eligible=("neural_world","factor","deep","transfer","information_v2")
+    known=("reference",*eligible,"event","earnings","filing","headline")
     result["contributions"]=[]
     if isinstance(roles,dict) and roles.get("model_id")==model_id and isinstance(roles.get("arms"),dict):
+        arms=roles["arms"]
+        valid="reference" in arms and not (set(arms)-set(known))
         for name in known:
-            arm=roles["arms"].get(name)
+            if name not in arms:
+                continue
+            arm=arms[name]
             if not isinstance(arm,dict):
-                continue
+                valid=False
+                break
             weight,role=arm.get("effective_weight"),arm.get("role")
-            if type(weight) not in (float,int) or not math.isfinite(weight) or not 0<=weight<=1:
-                continue
-            if role not in ("reference","cognitive_input","diagnostic_shadow"):
-                continue
-            if role=="diagnostic_shadow" and weight!=0:
-                continue
+            expected=("reference",) if name=="reference" else (
+                ("cognitive_input","diagnostic_shadow") if name in eligible else ("diagnostic_shadow",))
+            if (type(weight) not in (float,int) or not math.isfinite(weight) or not 0<=weight<=1
+                or role not in expected or (role=="diagnostic_shadow" and weight!=0)):
+                valid=False
+                break
             result["contributions"].append({"expert":name,"role":role,"weight":weight})
-        if not math.isclose(sum(a["weight"] for a in result["contributions"]),1.,abs_tol=1e-9):
+        if not valid or not math.isclose(sum(a["weight"] for a in result["contributions"]),1.,abs_tol=1e-9):
             result["contributions"]=[]
     cognitive=row.get("cognitive_core")
     policy=cognitive.get("policy") if isinstance(cognitive,dict) else None
     result["cognitive_policy"]=policy[:80] if isinstance(policy,str) else None
     return result
-
 
 def project(state):
     f=state.get("forecast") or {}

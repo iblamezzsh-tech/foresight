@@ -133,7 +133,7 @@ class RuntimeTests(unittest.TestCase):
             {"expert":"event","role":"diagnostic_shadow","weight":0.}])
         self.assertEqual(project_forecast(row,"a"*24)["contributions"],[])
         row["contribution_roles"]["arms"]["event"]["effective_weight"]=.1
-        self.assertEqual(project_forecast(row,mid)["contributions"],result["contributions"][:2])
+        self.assertEqual(project_forecast(row,mid)["contributions"],[])
         row["contribution_roles"]["arms"]["reference"]["effective_weight"]=.1
         self.assertEqual(project_forecast(row,mid)["contributions"],[])
 
@@ -161,6 +161,7 @@ class RuntimeTests(unittest.TestCase):
                 jobs.finish(job,"completed",str(directory))
             else:
                 self.assertNotEqual(proc.returncode,0)
+                self.assertIn("Synthetic models cannot enter prospective evaluation",proc.stderr.decode(errors="replace"))
                 jobs.finish(job,"failed","expected synthetic guard")
             return directory
         demo=execute("demo",{})
