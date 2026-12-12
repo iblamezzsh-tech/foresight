@@ -69,71 +69,79 @@ def capture_market(w,mapping,*,start=None,end=None):
     day=latest_completed().date().isoformat()
     end=end or day
     start=start or end
-    data,raw,spec=collect_market(list(mapping),start,end)
-    # Keep the adjusted V1 export and the unadjusted provider-returned bars
-    # together as one archived snapshot before parsing the incremental rows.
-    snapshot=w.ingest("capture-market:"+",".join(sorted(mapping)),"prices","yfinance",
-        data,raw=raw,spec={**spec,"identity_mapping":mapping})
-    observed=snapshot["observed_at"]
-    payload=json.loads(raw)
-    expected={d.date().isoformat() for d in sessions(start,end)}
-    if set(payload)!=set(mapping):
-        raise ValueError("Unexpected provider instrument response")
-    store=RecordStore(w)
-    prior=store.asof(PROVIDER,observed,start=start,end=end,instruments=list(mapping.values()))
-    old={(r.instrument_id,r.kind,r.metric,r.effective_on):r for r in prior.itertuples(index=False)}
-    rows=[]
-    for ticker,instrument in sorted(mapping.items()):
-        f=pd.read_csv(io.StringIO(payload[ticker]))
-        if f.empty or not {"Open","High","Low","Close","Volume"}.issubset(f.columns):
-            raise ValueError("Missing raw provider OHLCV")
-        seen=set()
-        for _,bar in f.iterrows():
-            day=str(bar.iloc[0])[:10]
-            if day in seen or not start<=day<=end:
-                raise ValueError("Duplicate or out-of-range provider bar")
-            seen.add(day)
-            if not all(pd.notna(bar[col]) and math.isfinite(float(bar[col])) for col in ("Open","High","Low","Close","Volume")):
-                raise ValueError("Incomplete raw OHLCV; checkpoint not advanced")
-            if not 0<float(bar["Low"])<=min(float(bar["Open"]),float(bar["Close"])) or float(bar["High"])<max(float(bar["Open"]),float(bar["Close"])) or float(bar["Volume"])<0:
-                raise ValueError("Invalid raw OHLCV; checkpoint not advanced")
-            for col,(kind,metric,unit) in METRICS.items():
-                if col not in f:
-                    continue
-                value=bar[col]
-                if pd.isna(value):
-                    if kind=="action":
+    dataset="capture-market:"+",".join(sorted(mapping))
+    raw=None
+    try:
+        data,raw,spec=collect_market(list(mapping),start,end)
+        # Keep the adjusted V1 export and the unadjusted provider-returned bars
+        # together as one archived snapshot before parsing the incremental rows.
+        snapshot=w.ingest(dataset,"prices","yfinance",
+            data,raw=raw,spec={**spec,"identity_mapping":mapping})
+        observed=snapshot["observed_at"]
+        payload=json.loads(raw)
+        expected={d.date().isoformat() for d in sessions(start,end)}
+        if set(payload)!=set(mapping):
+            raise ValueError("Unexpected provider instrument response")
+        store=RecordStore(w)
+        prior=store.asof(PROVIDER,observed,start=start,end=end,instruments=list(mapping.values()))
+        old={(r.instrument_id,r.kind,r.metric,r.effective_on):r for r in prior.itertuples(index=False)}
+        rows=[]
+        for ticker,instrument in sorted(mapping.items()):
+            f=pd.read_csv(io.StringIO(payload[ticker]))
+            if f.empty or not {"Open","High","Low","Close","Volume"}.issubset(f.columns):
+                raise ValueError("Missing raw provider OHLCV")
+            seen=set()
+            for _,bar in f.iterrows():
+                day=str(bar.iloc[0])[:10]
+                if day in seen or not start<=day<=end:
+                    raise ValueError("Duplicate or out-of-range provider bar")
+                seen.add(day)
+                if not all(pd.notna(bar[col]) and math.isfinite(float(bar[col])) for col in ("Open","High","Low","Close","Volume")):
+                    raise ValueError("Incomplete raw OHLCV; checkpoint not advanced")
+                if not 0<float(bar["Low"])<=min(float(bar["Open"]),float(bar["Close"])) or float(bar["High"])<max(float(bar["Open"]),float(bar["Close"])) or float(bar["Volume"])<0:
+                    raise ValueError("Invalid raw OHLCV; checkpoint not advanced")
+                for col,(kind,metric,unit) in METRICS.items():
+                    if col not in f:
                         continue
-                    value=None
-                else:
-                    value=float(value)
-                    if not math.isfinite(value):
-                        raise ValueError("Non-finite provider value")
-                    if kind=="action" and value==0:
-                        # Zero means no event in this response, not certified
-                        # action coverage. A prior positive event disappearing
-                        # is not silently deleted: preserve and flag it.
-                        key=(instrument,kind,metric,day)
-                        if key in old:
-                            raise ValueError("Provider action disappeared; manual reconciliation required")
-                        continue
-                key=(instrument,kind,metric,day)
-                previous=old.get(key)
-                if previous is not None:
-                    previous_value=None if pd.isna(previous.value) else float(previous.value)
-                    if previous_value==value:
-                        continue
-                    revision=int(previous.revision)+1
-                else:
-                    revision=0
-                source="YF:"+snapshot["snapshot"]+":"+ticker+":"+metric
-                rows.append([instrument,kind,metric,day,observed,observed,revision,value,unit,source])
-        if seen!=expected:
-            raise ValueError("Raw session coverage mismatch; checkpoint not advanced")
-    if rows:
-        result=store.ingest(PROVIDER,csv_bytes(pd.DataFrame(rows,columns=COLUMNS)))
-    else:
-        result={"batch":None,"added":0,"duplicates":0}
-    return {**result,"provider":PROVIDER,"snapshot":snapshot["snapshot"],"observed_at":observed,
-            "start":start,"end":end,"publication_precision":"observed_upper_bound",
-            "membership":"not_inferred","source_certification":"not_independently_verified"}
+                    value=bar[col]
+                    if pd.isna(value):
+                        if kind=="action":
+                            continue
+                        value=None
+                    else:
+                        value=float(value)
+                        if not math.isfinite(value):
+                            raise ValueError("Non-finite provider value")
+                        if kind=="action" and value==0:
+                            # Zero means no event in this response, not certified
+                            # action coverage. A prior positive event disappearing
+                            # is not silently deleted: preserve and flag it.
+                            key=(instrument,kind,metric,day)
+                            if key in old:
+                                raise ValueError("Provider action disappeared; manual reconciliation required")
+                            continue
+                    key=(instrument,kind,metric,day)
+                    previous=old.get(key)
+                    if previous is not None:
+                        previous_value=None if pd.isna(previous.value) else float(previous.value)
+                        if previous_value==value:
+                            continue
+                        revision=int(previous.revision)+1
+                    else:
+                        revision=0
+                    source="YF:"+snapshot["snapshot"]+":"+ticker+":"+metric
+                    rows.append([instrument,kind,metric,day,observed,observed,revision,value,unit,source])
+            if seen!=expected:
+                raise ValueError("Raw session coverage mismatch; checkpoint not advanced")
+        if rows:
+            result=store.ingest(PROVIDER,csv_bytes(pd.DataFrame(rows,columns=COLUMNS)))
+        else:
+            result={"batch":None,"added":0,"duplicates":0}
+        return {**result,"provider":PROVIDER,"snapshot":snapshot["snapshot"],"observed_at":observed,
+                "start":start,"end":end,"publication_precision":"observed_upper_bound",
+                "membership":"not_inferred","source_certification":"not_independently_verified"}
+    except Exception as exc:
+        # Keep the previous immutable snapshot, but never hide a failed capture.
+        # Error types are safe to log; exception strings may contain provider secrets.
+        w.failure(dataset,"yfinance",type(exc).__name__,raw=raw)
+        raise
