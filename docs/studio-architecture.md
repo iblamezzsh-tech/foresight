@@ -112,3 +112,53 @@ published release. CI fixtures deliberately use throwaway keys. The bootstrap
 is not silently replaced, and no update is allowed while a native job is
 queued/running. Full automatic publishing on every main commit is intentionally
 not enabled: only explicitly validated and signed versions are distributed.
+
+
+## Engine / Command Center / Studio integration candidate
+
+The ordinary forecast job remains ledger-free. A separate explicitly confirmed
+record job forwards the existing native forecast --ledger operation; Engine
+retains the synthetic-model, session-clock, cohort and immutable-record checks.
+Settlement uses the existing native settle command against the managed
+workspace ledger and applies across all eligible models, not only the model
+in the latest report. A failure after a native write may require operator
+reconciliation: inspect the durable job log and ledger, never retry blindly.
+No existing historical results are migrated or rewritten.
+
+The monitor reads the existing Command Center snapshot, refreshes after
+successful jobs, and projects bounded per-symbol contribution roles and
+effective weights from native reports without recomputing them. Missing or
+invalid metadata is displayed as unavailable. The Studio GUI shows the
+actual report model separately from the model chosen for future inference.
+A monitoring error marks the previous snapshot stale.
+
+The Windows installer already copies both complete packages (foresight and
+studio); it does not bundle a user's data or trained models. The signed
+release still requires the existing validated distribution process. This
+candidate does not enable arbitrary research directories, PIT configuration,
+autonomy, promotion, or automatic training. Those require managed data and
+receipt contracts and separate review. No new predictive skill is claimed.
+
+
+### Integration audit (main 13a8c0134ccfc4c2b803aba912dce289972eaa7a)
+
+| Capability | Native entrypoint / owner | Studio before candidate | Candidate / remaining gate |
+|---|---|---|---|
+| Runtime packaging | distribution/build_windows.ps1 copies foresight and studio into private CPython | Both packages included by build | Existing relocated runtime and installer CI; clean physical PC not verified |
+| Demo and price collection | foresight CLI demo / market | Typed jobs through supervisor and native worker | Preserved; no new provider calls in tests |
+| Model fit and registration | run / prediction / engine / registry | Three-session price-only job | Preserved; optional events, research and PIT inputs still CLI-only |
+| Saved inference | forecast / registry.load / engine.predict_saved | Explicit model ID; no ledger | Preview preserved; separate confirmed native record job |
+| Cognitive and information experts | engine / research_hub / cognitive_core / lifecycle | Calculated by engine when compatible inputs exist; weights not displayed | Bounded native contribution_roles and abstention projection; no weights inferred for old reports |
+| Prospective ledger | forecast --ledger / ledger.record | No recording job; settlement adapter not exposed | Explicit recording and settlement controls, no bypass of native validation |
+| Evidence monitoring | command_center.snapshot / command_center_ops.Store | Shared read model, periodic polling | Refresh after completed jobs; model-scoped evidence and stale-monitor warning |
+| Data Intelligence warehouse | data_cli / data_pipeline / pit_bridge | No managed configuration | CLI-only; needs trusted data import and receipt-aware configuration |
+| Autonomous workflow | autonomy | Explicitly rejected by Studio contract | Remains disabled until clock/path/receipt safety reviewed |
+| Registry promotion / rollback / review | native ledger / registry / review_state | Display only | Explicitly not enabled; maintainer-reviewed research evidence required |
+| Releases | launcher / updater / distribution | Signed staged installer and managed activation | No new signed release from this PR; exact-head CI and maintainer approval first |
+
+Evidence is source inspection and candidate tests, not a completed desktop
+acceptance run. No assertion is made that the currently published installer
+contains the new candidate functionality. The package does not include
+historical model artifacts or user datasets. The installed engine version
+and GitHub main are different until a new validated signed release is
+published and applied.

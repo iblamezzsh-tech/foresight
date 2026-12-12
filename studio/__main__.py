@@ -229,6 +229,9 @@ class Controller(QObject):
             elif kind=="ack":
                 self.notify("Job accepted: "+msg["job"][:8])
             elif kind in ("error","monitor_error"):
+                if kind=="monitor_error":
+                    self._state={**self._state,"monitor_stale":True}
+                    self.snapshotChanged.emit()
                 self.notify(msg.get("message","Runtime error"))
             self.changed.emit()
             self.updateChanged.emit()
