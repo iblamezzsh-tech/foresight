@@ -102,7 +102,7 @@ class RuntimeTests(unittest.TestCase):
             verify_release(raw,sig,pub,path,1)
 
     def test_explicit_record_and_settlement_commands(self):
-        (self.root/"prices.csv").write_text("date,symbol,close,volume\\n")
+        (self.root/"prices.csv").write_text("date,symbol,close,volume\n")
         args={"prices":"prices.csv","model":"a"*24}
         preview=command(self.root,"forecast",args,self.root)
         self.assertNotIn("--ledger",preview)
@@ -187,7 +187,7 @@ class RuntimeTests(unittest.TestCase):
     def test_managed_research_contracts(self):
         directory=self.root/"job"
         directory.mkdir()
-        (self.root/"source.csv").write_text("date,symbol,close,volume\\n")
+        (self.root/"source.csv").write_text("date,symbol,close,volume\n")
         args={"dataset":"market_us","kind":"prices","file":"source.csv"}
         cmd=command(self.root,"warehouse_import",args,directory)
         self.assertIn("studio_user_csv",cmd)
@@ -218,7 +218,7 @@ class RuntimeTests(unittest.TestCase):
         from studio.supervisor import publish
         from foresight.sessions import latest_completed
         day=latest_completed().date().isoformat()
-        (self.root/"source.csv").write_text("date,symbol,close,volume\\n"+day+",FIXTURE,100,1000\\n")
+        (self.root/"source.csv").write_text("date,symbol,close,volume\n"+day+",FIXTURE,100,1000\n")
         env=os.environ.copy()
         env["PYTHONPATH"]=str(Path(__file__).resolve().parents[1])
         jobs=Jobs(self.root)
