@@ -28,3 +28,9 @@ Open risks: identity evidence, historical corporate-action coverage, Yahoo revis
 history, provider quotas, stale current cohorts, independent certification, large
 feature assembly costs, incomplete fundamental/macro record ingestion and full
 Engine-bound dataset parity. No score or predictive improvement claimed.
+
+## Follow-up on PR #33
+
+The five PR jobs for b0c8890 terminated in 2–4 seconds, with no steps exposed and one annotation each. Annotation endpoint access is denied by the connector; logs return BlobNotFound. One authorized rerun of Foresight CI also failed. This is consistent with a runner provisioning or account-level failure but the exact cause is not established. Do not treat the absence of logs as a test failure diagnosis.
+
+New gaps addressed: completed checkpoints with failed refreshes could incorrectly report up-to-date; live checkpoints lacked automatic refresh based on age; status did not count missing historical close sessions; feature export did not assemble maintenance captures into an Engine-compatible cohort. The new candidate builder accepts only successful capture receipts, verifies immutable storage, rejects contradictory adjusted-price overlaps, and uses the native normalization and V3 panel. VIX is explicitly excluded because the existing Engine context contract lacks an index without equity volume. Macro/fundamental record routing and live news health are still incomplete.

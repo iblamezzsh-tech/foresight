@@ -65,3 +65,16 @@ training/inference datasets with labels, macro/fundamental incremental record
 routing, VIX index contract, news freshness/categorization, broader feature
 families, Engine compatibility and physical hardware validation. This is a draft
 candidate, not full acceptance.
+
+## Native price dataset builder
+
+Use the same plan as bootstrap/update. Add SPY and QQQ as ordinary capture tickers with distinct declared IDs; the builder converts them to CTX:SPY and CTX:QQQ. VIX is explicitly excluded and recorded in the manifest; no volume is fabricated. For the requested current-company universe, use instrument-specific listing starts (TSLA and META have later listings); verify the dates and historical symbol identity before production use. Historical development must end no later than 2024-12-31. Historical snapshots use vendor-adjusted retrospective prices, not historical observed-time evidence. Conflicting adjusted overlap values fail closed; a coherent recollection may be required after a corporate-action revision.
+
+```sh
+python -m foresight data --db workspace/warehouse.sqlite build --plan plan.json --cutoff 2026-12-12T17:00:00Z --dataset-kind historical --validation-start 2022-01-03 --out workspace/development-v1
+python -m foresight data --db workspace/warehouse.sqlite validate --dataset-dir workspace/development-v1
+```
+
+Use an actual cutoff after successful acquisition, not the illustrative timestamp. The output directory must be new. The builder writes prices.csv (native Engine price contract), features.csv (ordered V3 panel columns with metadata), labels.csv (historical only; training labels purged across split), and manifest.json (commit marker, source receipts/hashes, file hashes, scope, missingness and gates). For live/prospective use a plan ending at the latest completed session, explicit cutoff, --dataset-kind live or prospective, and no validation start. Those modes export only the latest feature cohort and no labels; retained price history is warmup only. No output is certified or production-eligible. The legacy feature exporter remains available.
+
+Maintenance now supports refresh_hours (default 24, maximum 168), refreshes stale live checkpoints, and does not treat a failed completed job as up-to-date. Status checks close-session coverage and reports failures after successful capture; high-level status exits nonzero when unhealthy. The original source certification and production abstention rules are untouched.
