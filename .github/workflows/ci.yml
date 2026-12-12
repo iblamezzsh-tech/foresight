@@ -21,3 +21,35 @@ jobs:
       - run: python -m scripts.predictive_intelligence_benchmark --synthetic
       - run: python -m foresight demo --out data/demo.csv
       - run: python -m foresight run --prices data/demo.csv --journal data/demo_forecasts.jsonl
+
+  coverage:
+    # Supplemental, not a substitute for the required uninstrumented test job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt coverage==7.8.2
+      - name: Run full core suite with branch instrumentation
+        run: python -m coverage run --branch --source=foresight -m unittest discover -s tests -v
+      - name: Generate branch coverage reports
+        if: always()
+        run: |
+          python -m coverage report -m
+          python -m coverage xml
+          python -m coverage html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-branch-coverage
+          path: |
+            coverage.xml
+            htmlcov/
+            .coverage
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

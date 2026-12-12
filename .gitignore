@@ -7,3 +7,17 @@ __pycache__/
 data/
 artifacts/
 .pytest_cache/
+
+# Local test, packaging and database output
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+build/
+dist/
+*.sqlite
+*.db
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm

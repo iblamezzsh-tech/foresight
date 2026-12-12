@@ -1,14 +1,17 @@
 name: Foresight historical benchmark v0.9 temporal research
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'scripts/benchmark_v09.py'
-      - '.github/workflows/benchmark.yml'
+    inputs:
+      confirm_consumed_window:
+        description: 'Explicitly acknowledge consumed historical window; exploratory only, never for tuning'
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
   benchmark:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_consumed_window == true
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
