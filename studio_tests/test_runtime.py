@@ -101,6 +101,88 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_release(raw,sig,pub,path,1)
 
+    def test_explicit_record_and_settlement_commands(self):
+        (self.root/"prices.csv").write_text("date,symbol,close,volume\\n")
+        args={"prices":"prices.csv","model":"a"*24}
+        preview=command(self.root,"forecast",args,self.root)
+        self.assertNotIn("--ledger",preview)
+        for confirm in (None,False,1,"true"):
+            with self.assertRaises(ValueError):
+                command(self.root,"record",{**args,"confirm":confirm},self.root)
+        actual=command(self.root,"record",{**args,"confirm":True},self.root)
+        self.assertEqual(actual,preview+["--ledger",str(self.root.resolve()/"ledger.sqlite")])
+        with self.assertRaises(ValueError):
+            command(self.root,"settle",{"prices":"prices.csv"},self.root)
+        (self.root/"ledger.sqlite").touch()
+        settle=command(self.root,"settle",{"prices":"prices.csv"},self.root)
+        self.assertEqual(settle[-2:],["--ledger",str(self.root.resolve()/"ledger.sqlite")])
+
+    def test_projected_contributions_are_native_and_model_scoped(self):
+        from studio.supervisor import project_forecast
+        mid="b"*24
+        row={"symbol":"X","p_up":.65,"contribution_roles":{"model_id":mid,"arms":{
+            "reference":{"role":"reference","effective_weight":.6},
+            "deep":{"role":"cognitive_input","effective_weight":.4},
+            "event":{"role":"diagnostic_shadow","effective_weight":0.}}},
+            "cognitive_core":{"policy":"validated"},"abstention_reasons":["research_only"]}
+        result=project_forecast(row,mid)
+        self.assertEqual(result["p_up"],.65)
+        self.assertEqual(result["contributions"],[
+            {"expert":"reference","role":"reference","weight":.6},
+            {"expert":"deep","role":"cognitive_input","weight":.4},
+            {"expert":"event","role":"diagnostic_shadow","weight":0.}])
+        self.assertEqual(project_forecast(row,"a"*24)["contributions"],[])
+        row["contribution_roles"]["arms"]["event"]["effective_weight"]=.1
+        self.assertEqual(project_forecast(row,mid)["contributions"],result["contributions"][:2])
+        row["contribution_roles"]["arms"]["reference"]["effective_weight"]=.1
+        self.assertEqual(project_forecast(row,mid)["contributions"],[])
+
+    def test_native_demo_train_forecast_command_center_chain(self):
+        from foresight.command_center import snapshot
+        from studio.supervisor import publish,project
+        jobs=Jobs(self.root)
+        env=os.environ.copy()
+        env["PYTHONPATH"]=str(Path(__file__).resolve().parents[1])
+        env["FORESIGHT_EXPERIMENT_DB"]=str(self.root/"experiment-history.sqlite")
+        env.pop("FORESIGHT_RELEASE_TOKEN",None)
+        def execute(kind,args,success=True):
+            job=jobs.submit(kind,kind,args)
+            jobs.start(job)
+            directory=self.root/"jobs"/job
+            directory.mkdir(parents=True)
+            cmd=command(self.root,kind,args,directory)
+            native=[sys.executable,"-m","studio.native_worker","--workspace",str(self.root),"--job",job,"--",*cmd[4:]]
+            proc=subprocess.run(native,cwd=self.root,env=env,capture_output=True,timeout=300)
+            (directory/"stdout.log").write_bytes(proc.stdout)
+            (directory/"stderr.log").write_bytes(proc.stderr)
+            if success:
+                self.assertEqual(proc.returncode,0,proc.stderr.decode(errors="replace"))
+                publish(self.root,kind,directory)
+                jobs.finish(job,"completed",str(directory))
+            else:
+                self.assertNotEqual(proc.returncode,0)
+                jobs.finish(job,"failed","expected synthetic guard")
+            return directory
+        demo=execute("demo",{})
+        prices=str((demo/"prices.csv").relative_to(self.root))
+        execute("train",{"prices":prices})
+        report=self.root/"reports/latest.json"
+        first=json.loads(report.read_text())
+        mid=first["model_id"]
+        execute("forecast",{"prices":prices,"model":mid})
+        second=json.loads(report.read_text())
+        self.assertEqual(second["model_id"],mid)
+        self.assertEqual(len(second["forecasts"]),3)
+        self.assertFalse((self.root/"ledger.sqlite").exists())
+        view=project(snapshot(report,self.root/"models",self.root/"ledger.sqlite"))
+        self.assertEqual(view["model"],mid)
+        self.assertEqual(view["forecast_count"],3)
+        self.assertEqual([r["p_up"] for r in view["forecasts"]],[r["p_up"] for r in second["forecasts"]])
+        self.assertTrue(all(r["contributions"] for r in view["forecasts"]))
+        before=report.read_bytes()
+        execute("record",{"prices":prices,"model":mid,"confirm":True},success=False)
+        self.assertEqual(report.read_bytes(),before)
+
 
 if __name__=="__main__":
     unittest.main()

@@ -9,7 +9,7 @@ import sys
 from . import PROTOCOL
 
 MAX_MESSAGE = 256 * 1024
-KINDS = {"demo", "market", "train", "forecast", "settle", "autonomous"}
+KINDS = {"demo", "market", "train", "forecast", "record", "settle", "autonomous"}
 MODEL = re.compile(r"[a-f0-9]{24}")
 SYMBOL = re.compile(r"[A-Z][A-Z0-9.=-]{0,15}")
 
@@ -62,10 +62,14 @@ def command(root, kind, args, directory):
         raise ValueError("Unknown job")
     allowed = {"demo":set(), "market":{"symbols","start","end"},
                "train":{"prices","holdout_start"}, "forecast":{"prices","model"},
-               "settle":{"prices"}, "autonomous":{"config"}}[kind]
+               "record":{"prices","model","confirm"}, "settle":{"prices"}, "autonomous":{"config"}}[kind]
     if set(args)-allowed:
         raise ValueError("Unexpected job argument")
     root = root.resolve()
+    # Managed output targets must not resolve outside the workspace.
+    for target in (root/"models", root/"ledger.sqlite", root/"reports", directory):
+        if not target.resolve().is_relative_to(root):
+            raise ValueError("Managed output must stay inside workspace")
     registry = str(root/"models")
     ledger = str(root/"ledger.sqlite")
     prefix = [interpreter(), "-u", "-m", "foresight"]
@@ -92,11 +96,16 @@ def command(root, kind, args, directory):
         if args.get("holdout_start"):
             cmd+=["--holdout-start",iso_day(args["holdout_start"])]
         return cmd
-    if kind == "forecast":
+    if kind in ("forecast","record"):
         model=args.get("model")
         if not isinstance(model,str) or not MODEL.fullmatch(model):
             raise ValueError("Invalid model ID")
-        return prefix+["forecast","--prices",prices,"--model-id",model,"--registry",registry]
+        cmd=prefix+["forecast","--prices",prices,"--model-id",model,"--registry",registry]
+        if kind == "record":
+            if args.get("confirm") is not True:
+                raise ValueError("Explicit confirmation required to record prospective forecasts")
+            cmd+=["--ledger",ledger]
+        return cmd
     if not (root/"ledger.sqlite").is_file():
         raise ValueError("Existing prospective ledger required for settlement")
     return prefix+["settle","--prices",prices,"--ledger",ledger]

@@ -6,6 +6,7 @@ One mutating worker at a time. Disconnect stops admission and drains current job
 from __future__ import annotations
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 from queue import Queue,Empty
@@ -19,6 +20,36 @@ from .persistence import Jobs,WorkspaceLock,atomic_json
 from .resources import admission,measure,worker_env
 
 
+def project_forecast(row, model_id):
+    """Bounded, provenance-preserving projection; never recompute weights."""
+    result={k:row.get(k) for k in ("symbol","target_session","p_up","expected_return","status")}
+    result["abstention_reasons"]=[r[:100] for r in row.get("abstention_reasons",[])[:20]
+                                  if isinstance(r,str)]
+    roles=row.get("contribution_roles")
+    known=("reference","neural_world","factor","deep","transfer","information_v2",
+           "event","earnings","filing","headline")
+    result["contributions"]=[]
+    if isinstance(roles,dict) and roles.get("model_id")==model_id and isinstance(roles.get("arms"),dict):
+        for name in known:
+            arm=roles["arms"].get(name)
+            if not isinstance(arm,dict):
+                continue
+            weight,role=arm.get("effective_weight"),arm.get("role")
+            if type(weight) not in (float,int) or not math.isfinite(weight) or not 0<=weight<=1:
+                continue
+            if role not in ("reference","cognitive_input","diagnostic_shadow"):
+                continue
+            if role=="diagnostic_shadow" and weight!=0:
+                continue
+            result["contributions"].append({"expert":name,"role":role,"weight":weight})
+        if not math.isclose(sum(a["weight"] for a in result["contributions"]),1.,abs_tol=1e-9):
+            result["contributions"]=[]
+    cognitive=row.get("cognitive_core")
+    policy=cognitive.get("policy") if isinstance(cognitive,dict) else None
+    result["cognitive_policy"]=policy[:80] if isinstance(policy,str) else None
+    return result
+
+
 def project(state):
     f=state.get("forecast") or {}
     sources=state["sources"]
@@ -29,11 +60,11 @@ def project(state):
             "forecast_count":f.get("total"),"abstentions":f.get("abstentions"),
             "sources":[{"name":k,"status":v["status"]} for k,v in sources.items()],
             "modules":[{"name":k,"status":v["status"]} for k,v in state["modules"].items()],
-            "forecasts":[{k:x.get(k) for k in ("symbol","target_session","p_up","expected_return","status")}
-                         for x in f.get("rows",[])[:100]],
+            "forecasts":[project_forecast(x,state["selected_model"]) for x in f.get("rows",[])[:100]],
             "models":[{k:x.get(k) for k in ("model_id","version","horizon","historical_evidence")}
                       for x in registry.get("models",[])[:100]],
-            "ledger":{"settled":ledger.get("settled"),"total":ledger.get("total"),
+            "ledger":{"status":sources["ledger"]["status"],"settled":ledger.get("settled"),"total":ledger.get("total"),
+                      "cohort":{k:(sources["ledger"].get("cohort") or {}).get(k) for k in ("recorded","expected","missing","unexpected","mismatched")},
                       "brier":ledger.get("brier"),"matured_unsettled":ledger.get("matured_unsettled")},
             "alerts":state["alerts"][:20],"checks":[{"id":k,"outcome":v["outcome"],"action":v["action"]}
               for k,v in state.get("operations",{}).get("checks",{}).items()],
@@ -42,7 +73,7 @@ def project(state):
             "research_only":True}
 
 
-def snapshot_loop(root,output,stop):
+def snapshot_loop(root,output,stop,refresh):
     # The existing Command Center is the authoritative read model. The
     # desktop never calculates its own forecast probabilities.
     report=root/"reports/latest.json"
@@ -62,7 +93,8 @@ def snapshot_loop(root,output,stop):
             output.put({"type":"snapshot","data":project(state)})
         except Exception as exc:
             output.put({"type":"monitor_error","message":type(exc).__name__})
-        stop.wait(20)
+        refresh.wait(20)
+        refresh.clear()
 
 
 def receive(queue):
@@ -82,13 +114,15 @@ def receive(queue):
 
 
 def publish(root,kind,directory):
-    if kind not in ("train","forecast"):
+    if kind not in ("train","forecast","record"):
         if kind in ("demo","market") and not (directory/"prices.csv").is_file():
             raise ValueError("Native command did not produce a dataset")
         return
     from foresight.command_center import read_report
     path=directory/("report.jsonl" if kind=="train" else "stdout.log")
     report=read_report(path)
+    if kind=="record" and not isinstance(report.get("ledger"),dict):
+        raise ValueError("Native recording receipt is missing; inspect job output and ledger before retrying")
     report["studio_provenance"]={"job_id":directory.name,"operation":kind,
                                  "source":"native_engine"}
     atomic_json(root/"reports/latest.json",report)
@@ -107,10 +141,11 @@ def run(root):
         incoming=Queue(maxsize=64)
         outgoing=Queue(maxsize=8)
         stop=Event()
+        refresh=Event()
         # Monitor queue bounded: the UI cannot induce unbounded memory growth.
         reader=Thread(target=receive,args=(incoming,),daemon=True)
         reader.start()
-        monitor=Thread(target=snapshot_loop,args=(root,outgoing,stop),daemon=True)
+        monitor=Thread(target=snapshot_loop,args=(root,outgoing,stop,refresh),daemon=True)
         monitor.start()
         closing=False
         active=None
@@ -175,6 +210,7 @@ def run(root):
                             raise ValueError("Native process failed; inspect job stderr")
                         publish(root,a["kind"],a["directory"])
                         jobs.finish(a["id"],"completed",str(a["directory"].relative_to(root)))
+                        refresh.set()
                     except Exception as exc:
                         jobs.finish(a["id"],"failed",str(exc)[:300])
                 if closing and not active:
@@ -213,6 +249,7 @@ def run(root):
                 time.sleep(.10)
         finally:
             stop.set()
+            refresh.set()
             # Unexpected supervisor errors do not mark running writes as done.
             # If possible drain the child before releasing the workspace lock.
             if active:

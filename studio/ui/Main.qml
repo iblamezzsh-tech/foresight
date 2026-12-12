@@ -40,6 +40,7 @@ ApplicationWindow {
     property string dataPath: ""
     property string modelId: ""
     property string forecastFilter: ""
+    property string explanationSymbol: ""
     property string jobFilter: "All"
     property var chosenJob: null
     readonly property var sections: [
@@ -55,7 +56,7 @@ ApplicationWindow {
     function percent(v) { return typeof v === "number" && isFinite(v) ? (v*100).toFixed(1)+"%" : "—" }
     function gb(v) { return typeof v === "number" ? (v/1073741824).toFixed(1)+" GB" : "—" }
     function friendly(v) {
-        var names = {demo:"Sinov ma’lumoti",market:"Ma’lumot yuklash",train:"Model o‘rgatish",forecast:"Bashorat",staged:"Yangilanish tayyor",checking:"Tekshirilmoqda",unconfigured:"Sozlanmagan",blocked:"Yangilanish bloklangan",not_reported:"Hali ma’lumot yo‘q", reported:"Ma’lumot bor", available:"Mavjud",
+        var names = {demo:"Sinov ma’lumoti",market:"Ma’lumot yuklash",train:"Model o‘rgatish",forecast:"Bashorat",record:"Bashoratni qayd etish",settle:"Natijani tekshirish",staged:"Yangilanish tayyor",checking:"Tekshirilmoqda",unconfigured:"Sozlanmagan",blocked:"Yangilanish bloklangan",not_reported:"Hali ma’lumot yo‘q", reported:"Ma’lumot bor", available:"Mavjud",
             empty:"Bo‘sh", unavailable:"Mavjud emas", error:"Xato", partial:"Qisman",
             not_configured:"Sozlanmagan", model_required:"Model kerak", model_mismatch:"Model mos emas",
             current:"Eng yangi", matured:"Muddat tugagan", not_yet_matured:"Muddat tugamagan",
@@ -94,6 +95,13 @@ ApplicationWindow {
     function filteredForecasts() {
         var needle=forecastFilter.trim().toUpperCase()
         return (snap.forecasts||[]).filter(function(f){return !needle || String(f.symbol).toUpperCase().indexOf(needle)>=0})
+    }
+    function explainedForecast() {
+        var rows=snap.forecasts||[]
+        return rows.find(function(f){return f.symbol===explanationSymbol}) || rows[0] || ({})
+    }
+    function roleName(role) {
+        return ({reference:"Asosiy model",cognitive_input:"Kognitiv ekspert",diagnostic_shadow:"Faqat diagnostika"})[role] || value(role)
     }
     function filteredJobs() {
         return jobs.filter(function(j){return jobFilter==="All" || j.state===jobFilter.toLowerCase()})
@@ -458,7 +466,7 @@ ApplicationWindow {
                     ColumnLayout {
                         width:parent.width; spacing:15
                         Head { text:"Bashorat olish"; font.pixelSize:25 }
-                        Caption { text:"Saqlangan model va narx ma’lumotlari asosida kelgusi 3 savdo kuni uchun ehtimoliy natija oling. Bu amal kelajak natijalari tarixiga yozmaydi." }
+                        Caption { text:"Saqlangan model va narx ma’lumotlari asosida kelgusi 3 savdo kuni uchun ehtimoliy natija oling. Oddiy bashorat tarixga yozilmaydi. Alohida tasdiqlangan qayd etish amali faqat Engine qabul qilgan joriy bashoratlarni Ledger’ga yozadi." }
                         Panel {
                             implicitHeight:predictForm.implicitHeight+32
                             ColumnLayout {
@@ -481,13 +489,18 @@ ApplicationWindow {
                                     StudioButton { text:"Modellarni ko‘rish"; onClicked:win.go(4) }
                                     Item { Layout.fillWidth:true }
                                 }
+                                Rule {}
+                                Caption { text:"Prospektiv tadqiqot: faqat haqiqiy, joriy savdo sessiyasi ma’lumotlari va mos model. Sinov modellari qabul qilinmaydi. Yozuv o‘zgarmas; muvaffaqiyatsiz ishni qayta boshlashdan oldin Ledger va loglarni tekshiring." }
+                                CheckBox { id:recordConfirm; text:"Ledger’ga qayd etishni tasdiqlayman"; checked:false; Layout.fillWidth:true }
+                                StudioButton { text:"Bashoratni hisoblash va qayd etish"; enabled:studio.connected && recordConfirm.checked && win.dataPath.trim()!=="" && /^[a-f0-9]{24}$/.test(win.modelId); onClicked:{studio.submit("record",JSON.stringify({prices:win.dataPath,model:win.modelId,confirm:true}));recordConfirm.checked=false} }
                             }
                         }
                         RowLayout {
                             Head { text:"Bashorat natijalari"; font.pixelSize:18 }
                             StateChip { code:win.snap.target_status||""; label:win.snap.target_status?win.friendly(win.snap.target_status):"Natija yo‘q" }
                         }
-                        Caption { text:"Bashorat sanasi: "+win.value(win.snap.origin)+" · Eng ko‘pi 100 ta natija. Ko‘tarilish ehtimoli savdo tavsiyasi emas." }
+                        Caption { visible:!!win.snap.monitor_stale; text:"Monitoring uzilgan. Quyidagi ma’lumotlar eskirgan bo‘lishi mumkin."; color:win.danger }
+                        Caption { text:"Hisobot modeli: "+win.value(win.snap.model)+" · Bashorat sanasi: "+win.value(win.snap.origin)+" · Eng ko‘pi 100 ta natija. Ko‘tarilish ehtimoli savdo tavsiyasi emas." }
                         Field { placeholderText:"Aksiya nomi bo‘yicha qidirish…"; text:win.forecastFilter; onTextEdited:win.forecastFilter=text; Accessible.name:"Filter forecasts" }
                         Empty { visible:win.filteredForecasts().length===0; heading:win.snap.origin?"Mos natija topilmadi":"Hali bashorat olinmagan"; message:win.snap.origin?"Qidiruv matnini o‘zgartiring.":"Ma’lumot va modelni tanlab, bashoratni boshlang." }
                         Panel {
@@ -529,6 +542,33 @@ ApplicationWindow {
                                         }
                                     }
                                 }
+                            }
+                        }
+                        Panel {
+                            visible:(win.snap.forecasts||[]).length>0
+                            implicitHeight:explainColumn.implicitHeight+32
+                            ColumnLayout {
+                                id:explainColumn; anchors.fill:parent; anchors.margins:16; spacing:8
+                                Head { text:"Bashorat qanday shakllangan?"; font.pixelSize:18 }
+                                ComboBox {
+                                    Layout.fillWidth:true
+                                    model:(win.snap.forecasts||[]).map(function(f){return f.symbol})
+                                    onActivated:function(index){win.explanationSymbol=(win.snap.forecasts||[])[index].symbol}
+                                    displayText:win.value(win.explainedForecast().symbol)
+                                }
+                                Caption { text:"Siyosat: "+win.value(win.explainedForecast().cognitive_policy)+" · Og‘irliklar Engine hisobotidan olinadi, qayta hisoblanmaydi." }
+                                Caption { visible:!(win.explainedForecast().contributions||[]).length; text:"Bu hisobotda tasdiqlangan hissa metama’lumotlari mavjud emas." }
+                                Repeater {
+                                    model:win.explainedForecast().contributions||[]
+                                    delegate:RowLayout {
+                                        required property var modelData
+                                        Layout.fillWidth:true
+                                        Body { text:modelData.expert; Layout.preferredWidth:140 }
+                                        Caption { text:win.roleName(modelData.role); Layout.fillWidth:true }
+                                        Label { text:win.percent(modelData.weight); color:win.ink }
+                                    }
+                                }
+                                Caption { text:"Bashoratdan tiyilish sabablari: "+((win.explainedForecast().abstention_reasons||[]).join(", ")||"—") }
                             }
                         }
                     }
@@ -635,8 +675,22 @@ ApplicationWindow {
                         Caption { text:"Modellar va ularning qayd etilgan natijalari. Bu ekran natijalarning mustaqil tekshirilganini kafolatlamaydi." }
                         RowLayout {
                             Metric { label:"MODELLAR SONI"; number:win.value((win.snap.models||[]).length); detail:"Ko‘rsatilgan modellar" }
-                            Metric { label:"TEKSHIRILGAN NATIJALAR"; number:win.value(win.snap.ledger?win.snap.ledger.settled:null); detail:"Faqat tanlangan model" }
+                            Metric { label:"TEKSHIRILGAN NATIJALAR"; number:win.value(win.snap.ledger?win.snap.ledger.settled:null); detail:"Oxirgi hisobot modeli" }
                             Metric { label:"BRIER XATOLIK BAHOSI"; number:win.snap.ledger && typeof win.snap.ledger.brier==="number"?win.snap.ledger.brier.toFixed(4):"—"; detail:"Kamroq qiymat yaxshiroq; foyda kafolati emas" }
+                        }
+                        Caption { text:"Ledger holati: "+win.friendly(win.snap.ledger?win.snap.ledger.status:"unknown")+" · Hisobot modeli: "+win.value(win.snap.model) }
+                        Panel {
+                            implicitHeight:settleColumn.implicitHeight+32
+                            ColumnLayout {
+                                id:settleColumn; anchors.fill:parent; anchors.margins:16; spacing:8
+                                Head { text:"Yetilgan bashoratlarni tekshirish"; font.pixelSize:18 }
+                                Caption { text:"Tanlangan narx fayli asl sessiya va maqsad sessiyasini qamrashi kerak. Engine faqat yetilgan yozuvlarni tekshiradi; kelajak natijalari yoki tarixiy tuzatishlar majburan yozilmaydi. Bu amal mos barcha Ledger modellariga tatbiq etiladi." }
+                                DataPicker {}
+                                Caption { text:"Tekshirilmagan yetilgan natijalar (hisobot modeli): "+win.value(win.snap.ledger?win.snap.ledger.matured_unsettled:null) }
+                                CheckBox { id:settleConfirm; text:"Natijalarni Ledger’da tekshirishni tasdiqlayman"; checked:false; Layout.fillWidth:true }
+                                StudioButton { text:"Yetilgan natijalarni tekshirish"; enabled:studio.connected && settleConfirm.checked && win.dataPath.trim()!=="" && win.snap.ledger && ["available","empty"].indexOf(win.snap.ledger.status)>=0; onClicked:{studio.submit("settle",JSON.stringify({prices:win.dataPath}));settleConfirm.checked=false} }
+                                StudioButton { text:"Jarayonlarni ko‘rish"; onClicked:win.go(5) }
+                            }
                         }
                         Head { text:"Modellar ro‘yxati"; font.pixelSize:18 }
                         Empty { visible:!(win.snap.models||[]).length; heading:"Hali model yo‘q"; message:"Avval yangi model o‘rgating."; actionText:"Model o‘rgatish"; onActivated:win.go(2) }
