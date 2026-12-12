@@ -168,6 +168,7 @@ class Warehouse:
                 CREATE TABLE IF NOT EXISTS failures(
                   id INTEGER PRIMARY KEY, dataset TEXT NOT NULL, observed_at TEXT NOT NULL,
                   provider TEXT NOT NULL, raw_sha TEXT REFERENCES payloads(sha), reason TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS failure_lookup ON failures(dataset,provider,observed_at DESC);
             """)
             db.execute("PRAGMA user_version=1")
 
@@ -330,6 +331,10 @@ class Warehouse:
                 r = dict(r)
                 r["quality"] = json.loads(r["quality"])
                 r["age_hours"] = (now-pd.Timestamp(r["observed_at"])).total_seconds()/3600
+                failure=db.execute("SELECT observed_at,reason FROM failures WHERE dataset=? AND provider=? ORDER BY observed_at DESC,id DESC LIMIT 1",
+                                   (r["dataset"],r["provider"])).fetchone()
+                r["last_failure_at"]=failure["observed_at"] if failure else None
+                r["collection_status"]="failed_since_snapshot" if failure and failure["observed_at"]>=r["observed_at"] else "snapshot_available"
                 result.append(r)
             return {"schema": SCHEMA, "datasets": result, "recent_failures": failures,
                     "snapshot_count": db.execute("SELECT COUNT(*) FROM snapshots").fetchone()[0],
