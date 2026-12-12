@@ -140,6 +140,8 @@ def publish(root,kind,directory):
             atomic_json(root/"reports/latest.json",report)
         if kind=="warehouse_export" and not (directory/"snapshot.csv").is_file():
             raise ValueError("Native snapshot export missing")
+        if kind=="warehouse_verify" and result.get("ok") is False:
+            raise ValueError("Native warehouse verification failed; see result.json")
         if kind=="warehouse_health":
             return "Warehouse: "+str(result.get("snapshot_count","unknown"))+" snapshots; integrity "+str(result.get("integrity","unknown"))[:80]
         if kind=="compare":

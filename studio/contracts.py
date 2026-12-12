@@ -92,7 +92,7 @@ def managed_research(root,kind,args,directory,materialize=False):
         "warehouse_import":{"dataset","kind","file"}, "warehouse_market":{"dataset","symbols","start","end"},
         "warehouse_export":{"dataset","cutoff"}, "warehouse_health":set(), "warehouse_verify":set(),
         "warehouse_forecast":{"dataset","events","model","cutoff"},
-        "autonomous":{"dataset","model","symbols","start","confirm"},
+        "autonomous":{"dataset","model","symbols","start","confirm","continual_research"},
         "compare":{"champion","challenger","start","end"},
         "review_baselines":{"model","start","end"}, "review_experts":{"model","start","end"}}
     if set(args)-fields[kind]:
@@ -139,6 +139,10 @@ def managed_research(root,kind,args,directory,materialize=False):
              "jobs":[{"dataset":name,"adapter":"market","args":{"symbols":symbols_arg(args.get("symbols")),
                        "start":iso_day(args.get("start")),"end":"latest_completed"},"refresh_hours":0}],
              "event_datasets":[],"max_age_hours":24,"continual_research":False}
+        if "continual_research" in args and type(args["continual_research"]) is not bool:
+            raise ValueError("Continual research must be a boolean")
+        if args.get("continual_research"):
+            cfg["continual_research"]={"output_dir":str(directory/"continual-research")}
         config=directory/"autonomous.json"
         if materialize:
             atomic_json(config,cfg)

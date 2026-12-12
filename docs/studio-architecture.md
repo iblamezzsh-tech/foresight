@@ -174,10 +174,15 @@ restricted config from the selected model, dataset and ticker universe;
 the native clock, freshness, real-model and ledger validation remain
 authoritative. Outside-window and already-recorded receipts do not imply a
 new forecast; collection/cycle failures are visibly failed jobs. No arbitrary
-configs, background scheduler, continual-research promotion, or credential
+configs, background scheduler, automatic promotion, or credential
 entry is enabled. Experiment Lab delegates compare and baseline/expert
 reviews to the native CLI with explicitly chosen prospective dates after
 2025. Results remain available as job-local native JSON; the UI does not
 calculate or certify predictive skill. Full PIT/record-store configuration,
 provider-specific credential management and automatic scheduling are not
 included. No historical evaluation is rerun by CI tests.
+
+An optional explicitly selected continual-research mode routes the native
+checkpoint recovery output into the current job directory. No promotion or
+background scheduler is enabled; the existing ledger controls determine
+whether research is due and whether enough evidence exists.

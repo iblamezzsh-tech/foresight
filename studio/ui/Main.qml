@@ -722,8 +722,9 @@ ApplicationWindow {
                                 Caption { text:"Model: "+win.value(win.modelId)+" · Dataset: "+win.researchDataset }
                                 Field { id:autoSymbols; placeholderText:"Modelning to‘liq aksiya ro‘yxati" }
                                 Field { id:autoStart; placeholderText:"Tarix boshlanishi YYYY-MM-DD" }
+                                CheckBox { id:continualResearch; text:"Yetilgan dalillar asosida native continual research (ixtiyoriy)"; checked:false; Layout.fillWidth:true }
                                 CheckBox { id:autoConfirm; text:"Bir sikl va Ledger qaydini tasdiqlayman"; checked:false; Layout.fillWidth:true }
-                                StudioButton { text:"Autonomous siklni boshlash"; primary:true; enabled:studio.connected && autoConfirm.checked && /^[a-f0-9]{24}$/.test(win.modelId) && autoSymbols.text.trim()!=="" && autoStart.text!==""; onClicked:{studio.submit("autonomous",JSON.stringify({dataset:win.researchDataset,model:win.modelId,symbols:autoSymbols.text.trim().toUpperCase().split(/\s+/),start:autoStart.text,confirm:true}));autoConfirm.checked=false;win.go(5)} }
+                                StudioButton { text:"Autonomous siklni boshlash"; primary:true; enabled:studio.connected && autoConfirm.checked && /^[a-f0-9]{24}$/.test(win.modelId) && autoSymbols.text.trim()!=="" && autoStart.text!==""; onClicked:{studio.submit("autonomous",JSON.stringify({dataset:win.researchDataset,model:win.modelId,symbols:autoSymbols.text.trim().toUpperCase().split(/\s+/),start:autoStart.text,confirm:true,continual_research:continualResearch.checked}));autoConfirm.checked=false;win.go(5)} }
                                 Rule {}
                                 Head { text:"Warehouse orqali bashorat"; font.pixelSize:16 }
                                 Caption { text:"Kuzatilgan snapshotlar va aniq cutoff orqali native forecast. Sertifikatlanmagan manbalar abstain holatini saqlaydi." }
