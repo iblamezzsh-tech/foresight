@@ -38,7 +38,7 @@ def _setup(w):
 
 
 def _config(plan):
-    if not isinstance(plan,dict) or set(plan)-{"mapping","start","end","start_by_ticker","lookback_sessions","max_catchup_sessions"}:
+    if not isinstance(plan,dict) or set(plan)-{"mapping","start","end","start_by_ticker","lookback_sessions","max_catchup_sessions","refresh_hours"}:
         raise ValueError("Invalid maintenance plan")
     mapping=plan.get("mapping")
     if not isinstance(mapping,dict) or not mapping or len(mapping)>100 or len(set(mapping.values()))!=len(mapping):
@@ -51,6 +51,9 @@ def _config(plan):
     limit=plan.get("max_catchup_sessions",30)
     if type(look) is not int or type(limit) is not int or not 1<=look<=20 or not 1<=limit<=MAX_CATCHUP:
         raise ValueError("Invalid catchup/lookback limits")
+    refresh=plan.get("refresh_hours",24)
+    if type(refresh) not in (int,float) or not math.isfinite(refresh) or not 0<refresh<=168:
+        raise ValueError("Invalid refresh_hours")
     starts=plan.get("start_by_ticker",{})
     if not isinstance(starts,dict) or set(starts)-set(mapping):
         raise ValueError("Invalid per-ticker start declarations")
@@ -137,7 +140,9 @@ def maintain(w,plan,*,force=False):
             claimed=True
             checkpoint=state["checkpoint"]
             next_idx=bisect.bisect_right(available,checkpoint) if checkpoint else 0
-            if next_idx>=len(available) and not force and not state["failures"]:
+            stale=(end==latest and (not state["last_success"] or
+                (pd.Timestamp(utc())-pd.Timestamp(state["last_success"])).total_seconds()>plan.get("refresh_hours",24)*3600))
+            if next_idx>=len(available) and not force and not state["failures"] and not stale:
                 _finish(w,job,owner,"up_to_date")
                 results.append({"job":job,"status":"up_to_date","checkpoint":checkpoint});continue
             hi=min(len(available)-1,next_idx+limit-1)
@@ -184,12 +189,15 @@ def monitor(w,plan=None):
                 continue
             if not s["checkpoint"] or s["checkpoint"]<day:alerts.append({"job":s["job"],"reason":"checkpoint_lag"})
             if s["failures"]:alerts.append({"job":s["job"],"reason":"collection_failures","count":s["failures"]})
+            if day==latest and (not s["last_success"] or (pd.Timestamp(now)-pd.Timestamp(s["last_success"])).total_seconds()>(plan or {}).get("refresh_hours",24)*3600):
+                alerts.append({"job":s["job"],"reason":"stale_capture"})
             if s["owner"] and s["lease_until"]<=now:alerts.append({"job":s["job"],"reason":"expired_lease"})
             s.pop("owner",None)
+        coverage={}
         if plan is not None:
-            mapping,*_=_config(plan)
-            known={s["job"] for s in states}
-            for instrument in mapping.values():
+            mapping,start,*_=_config(plan)
+            known={s["job"]:s for s in states}
+            for ticker,instrument in mapping.items():
                 job="market:"+instrument
                 if job not in known:alerts.append({"job":job,"reason":"job_not_started"})
                 # A null revision supersedes its earlier non-null value.
@@ -198,11 +206,28 @@ def monitor(w,plan=None):
                     ORDER BY effective_on DESC,revision DESC LIMIT 1""",(PROVIDER,instrument,day)).fetchone()
                 actual=latest["effective_on"] if latest is not None and latest["value"] is not None else None
                 if actual!=day:alerts.append({"job":job,"reason":"missing_latest_close","latest":actual})
+                first=plan.get("start_by_ticker",{}).get(ticker,start)
+                wanted={d.date().isoformat() for d in sessions(first,day)}
+                actual_days={r["effective_on"] for r in db.execute("""WITH ranked AS (
+                    SELECT effective_on,value,ROW_NUMBER() OVER(PARTITION BY effective_on ORDER BY revision DESC) AS n
+                    FROM data_records WHERE provider=? AND instrument_id=? AND kind='price' AND metric='close'
+                    AND effective_on>=? AND effective_on<=?) SELECT effective_on FROM ranked WHERE n=1 AND value IS NOT NULL""",
+                    (PROVIDER,instrument,first,day))}
+                missing=len(wanted-actual_days)
+                coverage[ticker]={"expected":len(wanted),"present":len(wanted&actual_days),"missing":missing,
+                                  "fraction":len(wanted&actual_days)/len(wanted) if wanted else None}
+                if not wanted or missing or actual_days-wanted:
+                    alerts.append({"job":job,"reason":"session_coverage_incomplete","missing":missing})
+                failure=db.execute("SELECT MAX(observed_at) FROM failures WHERE dataset=? AND provider='yfinance'",
+                                   ("capture-market:"+ticker,)).fetchone()[0]
+                success=known.get(job,{}).get("last_success")
+                if failure and (not success or failure>=success):
+                    alerts.append({"job":job,"reason":"provider_failure_since_success"})
         else:
             alerts.append({"reason":"no_expected_universe_supplied"})
         return {"at":now,"latest_completed":latest,"target_session":day,"scope":"live" if day==latest else "historical",
                 "healthy":not alerts,"source_certification":"not_independently_verified","alerts":alerts,"jobs":states,
-                "records":counts,"recent_runs":recent}
+                "records":counts,"coverage":coverage,"recent_runs":recent}
 
 
 def run_cycles(w,plan,*,cycles=1,interval_seconds=300,force=False):

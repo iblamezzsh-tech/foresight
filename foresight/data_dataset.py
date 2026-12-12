@@ -85,6 +85,8 @@ def assemble_prices(w, plan, cutoff, *, live=False, max_age_hours=24):
         raise ValueError("Historical development must end before protected 2025 window")
     if set(mapping)&{"VIX","^VIX"}:
         raise ValueError("VIX is excluded from the compatible price contract")
+    if not set(mapping)-CONTEXT:
+        raise ValueError("At least one prediction target is required")
     RecordStore(w).verify()
     parts, sources, coverage = [], [], {}
     for ticker,instrument in sorted(mapping.items()):
@@ -171,9 +173,9 @@ def build_dataset(w, plan, cutoff, out, *, kind="historical", validation_start=N
             raise ValueError("Both label partitions must be nonempty")
         if (labels.label_end>pd.Timestamp(scope["end"])).any():
             raise ValueError("Outcome exceeds archive date range")
-        from .sessions import target_session
-        # Validate each unique origin's horizon once, rather than per ticker.
-        targets={d:target_session(d,HORIZON) for d in labels.date.unique()}
+        # Derive the exchange horizon once for the entire dataset.
+        calendar=sessions(scope["start"],scope["end"])
+        targets=pd.Series(calendar[HORIZON:],index=calendar[:-HORIZON])
         if not labels.label_end.eq(labels.date.map(targets)).all():
             raise ValueError("Outcome horizon mismatch")
         features=frame[keys+cols].merge(labels[keys+["partition"]],on=keys,how="left",validate="one_to_one")

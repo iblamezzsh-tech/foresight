@@ -208,6 +208,9 @@ def main(argv=None):
             plan=json.loads(Path(args.plan).read_text()) if args.plan else None
             if args.command=="data-monitor":
                 result=monitor(w,plan)
+                if requested=="status" and not result["healthy"]:
+                    print(json.dumps(result,indent=2,allow_nan=False))
+                    p.exit(1,"Data status unhealthy or incomplete\n")
             else:
                 for result in run_cycles(w,plan,cycles=args.cycles,interval_seconds=args.interval_seconds,force=args.force):
                     print(json.dumps(result,indent=2,allow_nan=False),flush=True)
