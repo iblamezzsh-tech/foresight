@@ -27,6 +27,80 @@ def demo():
     return pd.concat(rows, ignore_index=True)
 
 
+def _frozen_forecast(args):
+    """Explicitly run the designated unchanged reference in its original runtime."""
+    import hashlib
+    import os
+    import subprocess
+    import sys
+
+    root=Path(__file__).resolve().parent.parent
+    manifest=json.loads((root/"tests/fixtures/current-reference-manifest.json").read_text())
+    mid=manifest["model_id"]
+    if args.model_id not in (None,mid):
+        raise ValueError("Default reference requires the designated frozen model ID; select an explicit model family for other bundles")
+    if args.observed_before or args.pit_config or args.research_dir:
+        raise ValueError("Original reference runtime does not support observed-before, PIT or research-dir; refusing to ignore inputs")
+    python=args.reference_python or os.environ.get("FORESIGHT_REFERENCE_PYTHON")
+    source=args.reference_source or os.environ.get("FORESIGHT_REFERENCE_SOURCE")
+    if not python or not source:
+        raise ValueError("Frozen reference requires --reference-python and --reference-source (original separate venv and checkout)")
+    python=str(Path(python).absolute())  # Do not resolve venv Python symlinks.
+    source=Path(source).resolve()
+    registry=Path(args.registry).resolve()
+    if not Path(python).is_file() or not source.is_dir():
+        raise ValueError("Frozen reference interpreter or source checkout is missing")
+    artifact=registry/mid/"model.joblib"
+    with artifact.open("rb") as fh:
+        if hashlib.file_digest(fh,"sha256").hexdigest()!=manifest["artifact_sha256"]:
+            raise ValueError("Designated frozen reference checksum differs")
+
+    def checked(command,env=None):
+        try:
+            return subprocess.run(command,cwd=source,env=env,capture_output=True,
+                                  text=True,check=True,timeout=180).stdout
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as exc:
+            raise RuntimeError("Frozen reference preflight or execution failed; no fallback: "+
+                               (str(getattr(exc,"stderr","") or "")[-2500:] or str(exc))) from exc
+
+    if checked(["git","rev-parse","HEAD"]).strip()!=manifest["original_source_commit"]:
+        raise ValueError("Frozen reference source commit differs")
+    if checked(["git","status","--porcelain","--untracked-files=all"]).strip():
+        raise ValueError("Frozen reference source checkout must be clean")
+
+    # Verify all locked package versions in the separate interpreter before
+    # deserializing the trusted local artifact. No install, network or refit.
+    lock=root/manifest["runtime_lock"]
+    verify="""import importlib.metadata as m, pathlib, platform, sys
+if platform.python_version()!=sys.argv[2] or sys.prefix==sys.base_prefix or pathlib.Path(sys.prefix).resolve()==pathlib.Path(sys.argv[3]).resolve():
+    raise RuntimeError('Original separate Python venv required')
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    line=line.strip()
+    if line and not line.startswith('#'):
+        name,version=line.split('==',1)
+        if m.version(name)!=version:raise RuntimeError('Locked dependency mismatch: '+name)
+"""
+    checked([python,"-I","-c",verify,str(lock),manifest["python"],sys.prefix])
+    env=dict(os.environ,FORESIGHT_CHARACTERIZATION_REGISTRY=str(registry))
+    golden=root/"tests/reference_characterization.py"
+    # Cross-run last-bit reproducibility was not universal. Require the
+    # existing strict golden to pass on this very runtime before forecasting.
+    check_code="import runpy,sys;sys.path.insert(0,sys.argv[1]);p=sys.argv[2];sys.argv=[p];runpy.run_path(p,run_name='__main__')"
+    checked([python,"-I","-c",check_code,str(source),str(golden)],env)
+    cli=["forecast","--model-id",mid,"--registry",str(registry),
+         "--prices",str(Path(args.prices).resolve())]
+    if args.events:cli+=["--events",*[str(Path(p).resolve()) for p in args.events]]
+    if args.as_of:cli+=["--as-of",args.as_of]
+    if args.ledger:cli+=["--ledger",str(Path(args.ledger).resolve())]
+    run_code="import runpy,sys;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('foresight',run_name='__main__')"
+    report=json.loads(checked([python,"-I","-c",run_code,str(source),*cli]))
+    if report.get("model_id")!=mid:
+        raise ValueError("Frozen reference returned a different model ID")
+    report["model_family"]="reference"
+    report["reference_classification"]=manifest["classification"]
+    return report
+
+
 def main():
     import sys
     if len(sys.argv)>1 and sys.argv[1]=="command-center":
@@ -84,7 +158,10 @@ def main():
     r.add_argument("--pit-config",help="Observed-time Data V3 configuration JSON")
     r.add_argument("--observed-before")
     f = subs.add_parser("forecast")
-    f.add_argument("--model-id", required=True)
+    f.add_argument("--model-id")
+    f.add_argument("--model-family",choices=("reference","2.0-cognitive","legacy-replay"),default="reference")
+    f.add_argument("--reference-python",help="Original isolated Python interpreter")
+    f.add_argument("--reference-source",help="Clean original source checkout")
     f.add_argument("--registry", default="artifacts/registry")
     f.add_argument("--prices", required=True)
     f.add_argument("--events", nargs="*", default=[])
@@ -181,7 +258,17 @@ def main():
         elif args.command == "rollback":
             print(json.dumps(rollback(args.registry, args.horizon), indent=2))
         elif args.command == "forecast":
+            if args.model_family=="reference":
+                print(json.dumps(_frozen_forecast(args),indent=2,allow_nan=False))
+                return
+            if not args.model_id:
+                raise ValueError("Explicit candidate or legacy replay requires --model-id")
+            if args.reference_python or args.reference_source:
+                raise ValueError("Original-runtime flags belong to the reference family only")
             bundle = load(args.registry, args.model_id)
+            if args.model_family=="2.0-cognitive" and (
+                    bundle.get("model_family")!="2.0-cognitive" or "cognitive_core" not in bundle):
+                raise ValueError("Bundle is not a registered 2.0-cognitive candidate; use explicit legacy-replay for historical bundles")
             report = predict_saved(bundle, read_prices(args.prices), read_events(args.events), args.as_of, args.research_dir, observed_before=args.observed_before,pit_config=json.loads(Path(args.pit_config).read_text()) if args.pit_config else None)
             from .review_state import apply
             report=apply(report,bundle,args.registry)
