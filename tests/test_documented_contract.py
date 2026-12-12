@@ -34,3 +34,28 @@ class DocumentedContractTests(unittest.TestCase):
                       "No tuning","optional stopping","insufficient evidence",
                       "No predictive edge","not activated"):
             self.assertIn(token,s)
+
+    def test_architecture_and_information_docs_match_cognitive_roles(self):
+        from foresight.cognitive_core import ELIGIBLE, MIN_PRIMARY
+        self.assertEqual(ELIGIBLE, ("neural_world", "factor", "deep", "transfer", "information_v2"))
+        self.assertEqual(MIN_PRIMARY, 0.20)
+        for path in ("docs/project-architecture.md", "docs/information-v2.5.md"):
+            with self.subTest(path=path):
+                s = (ROOT / path).read_text(encoding="utf-8")
+                for token in ("raw `weight: 0`", "does not imply zero effective weight",
+                              "validated cognitive gate", "reference weight >= 0.20",
+                              "falls back to the reference path", "not necessarily authentic frozen V0.9",
+                              "Legacy event, earnings, filing and headline experts",
+                              "recorded-feedback bandit and adaptive fusion",
+                              "diagnostic with respect to `p_up` (zero effective weight)",
+                              "cognitive_core.effective_weights", "expert_contributions[].primary_weight",
+                              "cognitive_input", "diagnostic_shadow"):
+                    self.assertIn(token, s)
+                for arm in ELIGIBLE:
+                    self.assertIn("`" + arm + "`", s)
+                self.assertNotRegex(s, r"(?is)all\s+research experts are shadow-only")
+                self.assertNotRegex(s, r"(?is)no primary\s+probabilities are modified")
+                self.assertNotIn("exactly zero decision weight", s)
+        architecture = (ROOT / "docs/project-architecture.md").read_text(encoding="utf-8")
+        for name in ("cognitive_core", "lifecycle", "pit_bridge", "studio/", "distribution/"):
+            self.assertIn(name, architecture)
