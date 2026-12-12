@@ -65,7 +65,7 @@ def main(argv=None):
     rq.add_argument("--mode",choices=["observed","reconstructed"],default="observed")
     rq.add_argument("--archive-cutoff")
     rq.add_argument("--out",required=True)
-    fp=sub.add_parser("features")
+    fp=sub.add_parser("features",aliases=["build"])
     fp.add_argument("--provider",required=True)
     fp.add_argument("--instruments",nargs="+",required=True)
     fp.add_argument("--macro-instruments",nargs="*",default=[])
@@ -89,13 +89,18 @@ def main(argv=None):
     rc.add_argument("--rtol",type=float,default=.005)
     rc.add_argument("--atol",type=float,default=0)
     rc.add_argument("--expected-keys",help="CSV instrument_id,effective_on for explicit coverage")
-    mo=sub.add_parser("data-monitor")
+    mo=sub.add_parser("data-monitor",aliases=["status"])
     mo.add_argument("--plan")
-    ma=sub.add_parser("maintain")
+    ma=sub.add_parser("maintain",aliases=["bootstrap","update"])
     ma.add_argument("--plan",required=True)
     ma.add_argument("--cycles",type=int,default=1)
     ma.add_argument("--interval-seconds",type=float,default=300)
     ma.add_argument("--force",action="store_true")
+    n=sub.add_parser("news")
+    n.add_argument("--archive",required=True,help="Existing information capture SQLite archive")
+    n.add_argument("--universe",required=True,help="JSON universe with explicit aliases")
+    sub.add_parser("validate")
+    sub.add_parser("doctor")
     sub.add_parser("records-verify")
     sub.add_parser("health")
     sub.add_parser("verify")
@@ -118,7 +123,19 @@ def main(argv=None):
     r.add_argument("--right", required=True)
     r.add_argument("--tolerance", type=float, default=.005)
     args = p.parse_args(argv)
+    requested=args.command
+    args.command={"bootstrap":"maintain","update":"maintain","status":"data-monitor","build":"features"}.get(requested,requested)
     try:
+        if args.command=="news":
+            from .information_capture import collect
+            if Path(args.archive).resolve()==Path(args.db).resolve():
+                raise ValueError("Use the existing information archive path, not the market warehouse")
+            rows=collect(args.archive,json.loads(Path(args.universe).read_text()),yahoo=True)
+            complete=bool(rows) and all(r["status"]=="ok" for r in rows)
+            print(json.dumps({"complete":complete,"jobs":rows,"coverage":"not_certified",
+                              "purpose":"contextual_research_only"},indent=2,allow_nan=False))
+            if not complete: p.exit(1,"News coverage incomplete or unverified\n")
+            return
         w = Warehouse(args.db)
         if args.command == "import":
             spec = json.loads(Path(args.spec).read_text()) if args.spec else {}
@@ -222,10 +239,31 @@ def main(argv=None):
                         macro_instruments=args.macro_instruments,price_policy=args.price_policy,
                         providers=json.loads(Path(args.providers).read_text()) if args.providers else None)
                     result["quality_gate"]=quality_gate(f,result)
+                    if requested=="build":
+                        # Candidate export only; never implicitly alter a saved-model contract.
+                        result["feature_schema"]=list(f.columns)
+                        result["missing_values"]={k:int(v) for k,v in f.isna().sum().items()}
+                        result["dataset_kind"]="candidate_feature_export"
+                        result["labels_included"]=False
+                        result["created_at"]=__import__("foresight.data_intelligence",fromlist=["utc"]).utc()
                 data=csv_bytes(f)
                 result["export_sha"]=digest(data)
+                if requested=="build":
+                    result["dataset_id"]=digest(canonical({k:v for k,v in result.items() if k!="created_at"}).encode())
                 atomic_write(args.out,data)
                 atomic_write(args.out+".manifest.json",(canonical(result)+"\n").encode())
+                if requested=="build" and not result["quality_gate"]["passed"]:
+                    print(json.dumps(result,indent=2,allow_nan=False))
+                    p.exit(1,"Candidate feature export did not pass existing quality gates\n")
+        elif args.command in ("validate","doctor"):
+            from .data_records import RecordStore
+            import os
+            result={"warehouse":w.verify(),"records":RecordStore(w).verify()}
+            if args.command=="doctor":
+                result["health"]=w.health()
+                result["provider_configuration"]={"FRED_API_KEY":"configured" if os.environ.get("FRED_API_KEY","").strip() else "blocked",
+                    "SEC_USER_AGENT":"configured" if "@" in os.environ.get("SEC_USER_AGENT","") else "blocked",
+                    "yahoo":"not_smoke_tested"}
         elif args.command == "health":
             result = w.health()
         elif args.command == "verify":
