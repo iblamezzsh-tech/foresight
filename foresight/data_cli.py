@@ -66,17 +66,22 @@ def main(argv=None):
     rq.add_argument("--archive-cutoff")
     rq.add_argument("--out",required=True)
     fp=sub.add_parser("features",aliases=["build"])
-    fp.add_argument("--provider",required=True)
-    fp.add_argument("--instruments",nargs="+",required=True)
+    fp.add_argument("--provider")
+    fp.add_argument("--instruments",nargs="+")
     fp.add_argument("--macro-instruments",nargs="*",default=[])
-    fp.add_argument("--start",required=True)
-    fp.add_argument("--end",required=True)
+    fp.add_argument("--start")
+    fp.add_argument("--end")
     fp.add_argument("--mode",choices=["observed","reconstructed"],default="observed")
     fp.add_argument("--archive-cutoff")
     fp.add_argument("--delay-minutes",type=int,default=60)
     fp.add_argument("--price-policy",choices=["conservative","raw_total_return"],default="conservative")
     fp.add_argument("--providers",help="JSON mapping of feature domains to provider IDs")
     fp.add_argument("--out",required=True)
+    fp.add_argument("--plan",help="Native maintenance plan for versioned price dataset")
+    fp.add_argument("--cutoff",help="Explicit archive cutoff with timezone")
+    fp.add_argument("--dataset-kind",choices=["historical","live","prospective"],default="historical")
+    fp.add_argument("--validation-start")
+    fp.add_argument("--max-age-hours",type=float,default=24)
     rc=sub.add_parser("records-compare")
     for flag in ("left","right","cutoff","out"):
         rc.add_argument("--"+flag,required=True)
@@ -99,7 +104,8 @@ def main(argv=None):
     n=sub.add_parser("news")
     n.add_argument("--archive",required=True,help="Existing information capture SQLite archive")
     n.add_argument("--universe",required=True,help="JSON universe with explicit aliases")
-    sub.add_parser("validate")
+    vld=sub.add_parser("validate")
+    vld.add_argument("--dataset-dir",help="Also verify candidate dataset manifest and files")
     sub.add_parser("doctor")
     sub.add_parser("records-verify")
     sub.add_parser("health")
@@ -208,6 +214,14 @@ def main(argv=None):
                 if not result["complete"]:
                     p.exit(1,"Data maintenance incomplete\n")
                 return
+        elif requested=="build" and args.plan:
+            from .data_dataset import build_dataset
+            if not args.cutoff:
+                raise ValueError("Explicit --cutoff required with --plan")
+            if any(x is not None for x in (args.provider,args.instruments,args.start,args.end,args.archive_cutoff,args.providers)) or args.macro_instruments:
+                raise ValueError("Use either native --plan or legacy feature arguments")
+            result=build_dataset(w,json.loads(Path(args.plan).read_text()),args.cutoff,args.out,
+                kind=args.dataset_kind,validation_start=args.validation_start,max_age_hours=args.max_age_hours)
         elif args.command=="capture-market":
             from .data_capture import capture_market
             result=capture_market(w,json.loads(Path(args.mapping).read_text()),start=args.start,end=args.end)
@@ -233,6 +247,8 @@ def main(argv=None):
                         mode=args.mode,archive_cutoff=args.archive_cutoff,start=args.start,end=args.end,
                         rtol=args.rtol,atol=args.atol,expected_keys=expected)
                 else:
+                    if not all((args.provider,args.instruments,args.start,args.end)) or args.plan:
+                        raise ValueError("Feature export requires --provider, --instruments, --start, --end")
                     from .data_features import feature_panel,quality_gate
                     f,result=feature_panel(store,args.provider,args.instruments,args.start,args.end,
                         mode=args.mode,archive_cutoff=args.archive_cutoff,delay_minutes=args.delay_minutes,
@@ -259,6 +275,9 @@ def main(argv=None):
             from .data_records import RecordStore
             import os
             result={"warehouse":w.verify(),"records":RecordStore(w).verify()}
+            if args.command=="validate" and args.dataset_dir:
+                from .data_dataset import validate_dataset
+                result["dataset"]=validate_dataset(args.dataset_dir)
             if args.command=="doctor":
                 result["health"]=w.health()
                 result["provider_configuration"]={"FRED_API_KEY":"configured" if os.environ.get("FRED_API_KEY","").strip() else "blocked",

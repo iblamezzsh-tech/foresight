@@ -137,7 +137,7 @@ def maintain(w,plan,*,force=False):
             claimed=True
             checkpoint=state["checkpoint"]
             next_idx=bisect.bisect_right(available,checkpoint) if checkpoint else 0
-            if next_idx>=len(available) and not force:
+            if next_idx>=len(available) and not force and not state["failures"]:
                 _finish(w,job,owner,"up_to_date")
                 results.append({"job":job,"status":"up_to_date","checkpoint":checkpoint});continue
             hi=min(len(available)-1,next_idx+limit-1)
