@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_sha == github.sha))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
     environment: studio-release
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -30,6 +30,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -38,6 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           version=$(python -c 'from studio import VERSION; print(VERSION)')
           if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
             if [ "$version" != "0.4.0" ]; then echo "publish=false" >> "$GITHUB_OUTPUT"; exit 0; fi
@@ -57,7 +60,13 @@ jobs:
           VERSION=$(python -c 'from studio import VERSION; print(VERSION)')
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
-          python -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/run.json")); assert d["head_sha"]==os.environ["GITHUB_SHA"] and d["head_branch"]=="main" and d["event"]=="push" and d["conclusion"]=="success" and d["path"]==".github/workflows/studio.yml"'
+          TESTED_SHA=$(git rev-parse HEAD)
+          export TESTED_SHA
+          python -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/run.json")); assert d["head_sha"]==os.environ["TESTED_SHA"] and d["head_branch"]=="main" and d["event"]=="push" and d["conclusion"]=="success" and d["path"]==".github/workflows/studio.yml"'
+          git merge-base --is-ancestor "$TESTED_SHA" origin/main
+          # Do not sign a superseded runtime. Unrelated docs or CI changes are safe.
+          git diff --quiet "$TESTED_SHA" origin/main -- studio foresight distribution studio_tests 'requirements*.txt' .github/workflows/studio.yml
+          echo "TESTED_SHA=$TESTED_SHA" >> "$GITHUB_ENV"
           gh run download "$RUN_ID" --name "ForesightStudio-windows-candidate-$VERSION" --dir dist
           test -f "dist/ForesightStudio-$VERSION.exe"
           echo "STUDIO_VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -83,4 +92,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "studio-v$STUDIO_VERSION" --target "$GITHUB_SHA" --title "Foresight Studio $STUDIO_VERSION" --notes "Validated Windows candidate. Signed manifest and installer. Independently pin the release trust key." --latest "dist/ForesightStudio-$STUDIO_VERSION.exe" dist/studio-release.json dist/studio-release.sig
+          gh release create "studio-v$STUDIO_VERSION" --target "$TESTED_SHA" --title "Foresight Studio $STUDIO_VERSION" --notes "Validated Windows candidate. Signed manifest and installer. Independently pin the release trust key." --latest "dist/ForesightStudio-$STUDIO_VERSION.exe" dist/studio-release.json dist/studio-release.sig
